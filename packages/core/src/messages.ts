@@ -823,6 +823,7 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('wallet_get_bridge_quote'),
+    asset: z.enum(['native', 'USDC']).optional(),
     amount: decimalAmountSchema,
     toChain: z.enum(['solana', 'sui', 'monad', 'ethereum', 'zcash']),
     destinationAddress: z.string().trim().min(1).optional(),
@@ -830,6 +831,7 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('wallet_execute_bridge'),
+    asset: z.enum(['native', 'USDC']).optional(),
     quoteResponse: bridgeQuoteResponseSchema,
     toChain: z.enum(['solana', 'sui', 'monad', 'ethereum', 'zcash']),
     destinationAddress: z.string().trim().min(1).optional(),

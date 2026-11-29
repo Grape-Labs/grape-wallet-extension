@@ -1,3 +1,5 @@
+import { dispatchBridgeMessage } from './bridge-messages';
+import { bridgeToken, validateBridgeAssetQuote, type BridgeAsset } from '../shared/lifi';
 import { pacedRpcFetch } from './rpc-fetch';
 import { estimateStakeApr } from '@grape/core';
 import { inspectNftReport } from './nft-report';
@@ -6004,6 +6006,7 @@ class WalletController {
   }
 
   async getBridgeQuote(input: {
+    asset?: BridgeAsset;
     amount: string;
     toChain: GrapeChain;
     destinationAddress?: string;
@@ -6033,10 +6036,11 @@ class WalletController {
     }
 
     const destination = this.resolveBridgeDestination(walletState, input.toChain, input.destinationWalletId, input.destinationAddress);
-    const amountRaw = parseDecimalAmount(input.amount, LIFI_NATIVE_DECIMALS[selectedWallet.chain]).toString();
+    const amountRaw = parseDecimalAmount(input.amount, bridgeToken(selectedWallet.chain, input.asset).decimals).toString();
 
     try {
       return await fetchNativeBridgeQuote({
+        asset: input.asset,
         fromChain: selectedWallet.chain,
         toChain: destination.wallet.chain,
         amountRaw,
@@ -6052,6 +6056,7 @@ class WalletController {
   }
 
   async executeBridge(input: {
+    asset?: BridgeAsset;
     quoteResponse: Record<string, unknown>;
     toChain: GrapeChain;
     destinationAddress?: string;
@@ -6093,6 +6098,7 @@ class WalletController {
 
     const destination = this.resolveBridgeDestination(walletState, input.toChain, input.destinationWalletId, input.destinationAddress);
     assertBridgeRecipient(input.quoteResponse, input.toChain, destination.account.publicKey);
+    const approval = validateBridgeAssetQuote(input.quoteResponse as LifiQuoteResponse, selectedWallet.chain, input.toChain, input.asset ?? 'native', activeAccount.publicKey);
     const secret = await this.getUnlockedSecret(selectedWallet.id, selectedWallet.vault, input.password);
 
     let signature: string;
@@ -6114,6 +6120,7 @@ class WalletController {
           to: transactionRequest.to,
           data: transactionRequest.data,
           value: transactionRequest.value,
+          approval,
           customRpcUrl: walletState.chainState.ethereum.customRpcUrl
         });
       } else if (selectedWallet.chain === 'monad') {
@@ -6124,6 +6131,7 @@ class WalletController {
           to: transactionRequest.to,
           data: transactionRequest.data,
           value: transactionRequest.value,
+          approval,
           customRpcUrl: walletState.chainState.monad.customRpcUrl
         });
       } else {
@@ -6177,12 +6185,13 @@ class WalletController {
       typeof quoteResponse.estimate === 'object' && quoteResponse.estimate
         ? (quoteResponse.estimate as { fromAmount?: string; toAmount?: string })
         : null;
-    const rawAmount = side === 'from' ? estimate?.fromAmount : estimate?.toAmount;
+    const rawAmount = side === 'from' ? (quoteResponse as LifiQuoteResponse).action?.fromAmount ?? estimate?.fromAmount : estimate?.toAmount;
     if (!rawAmount) {
       return '0';
     }
 
-    return formatUiAmount(rawAmount, LIFI_NATIVE_DECIMALS[chain]);
+    const token = (quoteResponse as LifiQuoteResponse).action?.[side === 'from' ? 'fromToken' : 'toToken'];
+    return formatUiAmount(rawAmount, token?.decimals ?? LIFI_NATIVE_DECIMALS[chain]);
   }
 
   private getBridgeSymbol(
@@ -6198,9 +6207,10 @@ class WalletController {
           })
         : null;
 
+    const action = (quoteResponse as LifiQuoteResponse).action;
     return side === 'from'
-      ? estimate?.fromToken?.symbol ?? LIFI_NATIVE_SYMBOL[chain]
-      : estimate?.toToken?.symbol ?? LIFI_NATIVE_SYMBOL[chain];
+      ? action?.fromToken?.symbol ?? estimate?.fromToken?.symbol ?? LIFI_NATIVE_SYMBOL[chain]
+      : action?.toToken?.symbol ?? estimate?.toToken?.symbol ?? LIFI_NATIVE_SYMBOL[chain];
   }
 
   async handleProviderRequest(
@@ -9755,25 +9765,8 @@ chrome.runtime.onMessage.addListener((rawMessage: RuntimeMessage, _sender, sendR
           );
           break;
         case 'wallet_get_bridge_quote':
-          sendResponse(
-            await controller.getBridgeQuote({
-              amount: message.amount,
-              toChain: message.toChain,
-              destinationAddress: message.destinationAddress,
-              destinationWalletId: message.destinationWalletId
-            })
-          );
-          break;
         case 'wallet_execute_bridge':
-          sendResponse(
-            await controller.executeBridge({
-              quoteResponse: message.quoteResponse,
-              toChain: message.toChain,
-              destinationAddress: message.destinationAddress,
-              destinationWalletId: message.destinationWalletId,
-              password: message.password
-            })
-          );
+          sendResponse(await dispatchBridgeMessage(controller, message));
           break;
         case 'wallet_get_security_report':
           sendResponse(await controller.getSecurityReport());

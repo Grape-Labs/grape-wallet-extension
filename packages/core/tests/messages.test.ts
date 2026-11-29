@@ -245,3 +245,15 @@ it('preserves external bridge destinations through runtime messages', () => {
   expect(runtimeMessageSchema.parse({ type: 'wallet_get_bridge_quote', amount: '1', toChain: 'ethereum', destinationAddress })).toMatchObject({ destinationAddress });
   expect(runtimeMessageSchema.parse({ type: 'wallet_execute_bridge', toChain: 'ethereum', destinationAddress, quoteResponse })).toMatchObject({ destinationAddress, quoteResponse });
 });
+
+describe('USDC bridge message contracts', () => {
+  it('preserves the selected stablecoin for quote and execution', () => {
+    const request = { amount: '10.25', toChain: 'ethereum', asset: 'USDC', destinationAddress: '0x1111111111111111111111111111111111111111' };
+    expect(runtimeMessageSchema.parse({ type: 'wallet_get_bridge_quote', ...request })).toMatchObject(request);
+    expect(runtimeMessageSchema.parse({ type: 'wallet_execute_bridge', toChain: 'ethereum', asset: 'USDC', quoteResponse: {} })).toMatchObject({ asset: 'USDC' });
+  });
+  it('retains native bridge compatibility and rejects unsupported asset selectors', () => {
+    expect(runtimeMessageSchema.safeParse({ type: 'wallet_get_bridge_quote', amount: '1', toChain: 'ethereum' }).success).toBe(true);
+    expect(runtimeMessageSchema.safeParse({ type: 'wallet_get_bridge_quote', amount: '1', toChain: 'ethereum', asset: 'FAKEUSD' }).success).toBe(false);
+  });
+});

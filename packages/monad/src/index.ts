@@ -91,7 +91,9 @@ const ERC20_ABI = parseAbi([
   'function decimals() view returns (uint8)',
   'function symbol() view returns (string)',
   'function name() view returns (string)',
-  'function transfer(address to, uint256 amount) returns (bool)'
+  'function transfer(address to, uint256 amount) returns (bool)',
+  'function allowance(address owner, address spender) view returns (uint256)',
+  'function approve(address spender, uint256 amount) returns (bool)'
 ]);
 
 export type DerivedMonadAccount = {
@@ -369,6 +371,7 @@ export async function sendMonadTransactionRequest(
     maxFeePerGas?: string;
     maxPriorityFeePerGas?: string;
     nonce?: string;
+    approval?: { tokenAddress: string; spender: string; amount: string };
     customRpcUrl?: string | null;
   }
 ): Promise<Hex> {
@@ -378,6 +381,36 @@ export async function sendMonadTransactionRequest(
 
   const account = resolveMonadVaultSecret(secret);
   const chain = network === 'testnet' ? MONAD_TESTNET_CHAIN : MONAD_MAINNET_CHAIN;
+  const walletClient = createWalletClient({
+    account,
+    chain,
+    transport: http(getMonadRpcUrl(network, input.customRpcUrl))
+  });
+
+  if (input.approval) {
+    const { tokenAddress, spender, amount } = input.approval;
+    if (!isAddress(tokenAddress) || !isAddress(spender) || !/^\d+$/.test(amount) || BigInt(amount) <= 0n) {
+      throw new Error('Bridge token approval details are invalid. Request a new quote.');
+    }
+    const publicClient = createMonadPublicClient(network, input.customRpcUrl);
+    const allowance = await publicClient.readContract({
+      address: tokenAddress as Address, abi: ERC20_ABI, functionName: 'allowance',
+      args: [account.address, spender as Address]
+    });
+    const approve = async (value: bigint) => {
+      const hash = await walletClient.writeContract({
+        account, chain, address: tokenAddress as Address, abi: ERC20_ABI,
+        functionName: 'approve', args: [spender as Address, value]
+      });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw new Error('Token approval failed. The bridge was not submitted.');
+    };
+    if (allowance < BigInt(amount)) {
+      if (allowance > 0n) await approve(0n);
+      await approve(BigInt(amount));
+    }
+  }
+
   const value = normalizeBigIntValue(input.value);
   const data = input.data?.trim() ? (input.data.trim() as Hex) : undefined;
   const estimate = await estimateMonadTransaction(network, account.address, {
@@ -394,11 +427,6 @@ export async function sendMonadTransactionRequest(
       `Insufficient MON for transaction value and network fee. Required up to ${formatEther((value ?? 0n) + maximumFee)} MON; available ${formatEther(estimate.balanceWei)} MON.`
     );
   }
-  const walletClient = createWalletClient({
-    account,
-    chain,
-    transport: http(getMonadRpcUrl(network, input.customRpcUrl))
-  });
 
   const transactionRequest = {
     account,

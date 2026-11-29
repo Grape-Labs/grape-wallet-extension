@@ -1,3 +1,4 @@
+import { bridgeToken, BRIDGE_USDC_ADDRESS, defaultBridgeDestination, validateBridgeQuoteSelection, type BridgeAsset } from '@grape/core';
 import { NativePrivateBalanceGuide } from './src/NativePrivateBalanceGuide';
 import { NativeSettingsWorkspace, SettingsPanelGrid, MobileSettingsPanel, SettingsQrFrame } from './src/NativeSettingsWorkspace';
 import { settingsCategoryForSection, type MobileSettingsCategory } from './src/settingsLayout';
@@ -1567,6 +1568,7 @@ function GrapeApp() {
   const [rebalanceEnablePrompt, setRebalanceEnablePrompt] = useState(false);
   const bridgeScreenVisible = nativeRoute === 'bridge';
   function setBridgeScreenVisible(visible: boolean) { setFlowVisible('bridge', visible); }
+  const [bridgeAsset, setBridgeAsset] = useState<BridgeAsset>('native');
   const [bridgeAmount, setBridgeAmount] = useState('');
   const [bridgeToChain, setBridgeToChain] = useState<MobileWalletState['selectedChain']>('ethereum');
   const [bridgeDestinationWalletId, setBridgeDestinationWalletId] = useState<string | null>(null);
@@ -2649,13 +2651,15 @@ function GrapeApp() {
       selectedWallet.chain as 'solana' | 'ethereum' | 'monad'
     ) as MobileWalletState['selectedChain'][];
     if (
+      bridgeAsset === 'native' &&
       (selectedWallet.chain === 'solana' || selectedWallet.chain === 'ethereum') &&
       process.env.EXPO_PUBLIC_HOUDINI_API_URL?.trim()
     ) {
       destinations.push('zcash');
     }
     return destinations;
-  }, [selectedWallet?.chain, walletState.wallets]);
+  }, [selectedWallet?.chain, walletState.wallets, bridgeAsset]);
+  useEffect(() => { setBridgeAsset('native'); }, [selectedWallet?.id, walletState.selectedChain]);
   const bridgeDestinationWallets = useMemo(
     () => dedupeVisibleWallets(walletState.wallets.filter((wallet) => wallet.chain === bridgeToChain)),
     [bridgeToChain, walletState.wallets]
@@ -2678,7 +2682,7 @@ function GrapeApp() {
     setBridgeQuoteLoading(false);
     setBridgeZcashReview(false);
     setBridgeError(null);
-  }, [bridgeRecipient, bridgeToChain, bridgeAmount]);
+  }, [bridgeRecipient, bridgeToChain, bridgeAmount, bridgeAsset]);
 
   useEffect(() => {
     swapRequestRef.current += 1;
@@ -2734,7 +2738,7 @@ function GrapeApp() {
     setBridgeQuoteLoading(true);
     setBridgeError(null);
     try {
-      const result = await getWalletBridgeMaximum({ state: walletState, wallet: selectedWallet, amount: '0', toChain: bridgeToChain, destinationAddress: bridgeRecipient });
+      const result = await getWalletBridgeMaximum({ state: walletState, wallet: selectedWallet, asset: bridgeAsset, amount: '0', toChain: bridgeToChain, destinationAddress: bridgeRecipient });
       if (requestId !== bridgeRequestRef.current) return;
       setBridgeAmount(result.amount);
       // Amount changes invalidate routes; request a fresh route with this exact amount.
@@ -3353,7 +3357,7 @@ function GrapeApp() {
   }, [selectedWallet?.id, walletState.selectedChain]);
 
   useEffect(() => {
-    const nextToChain = bridgeDestinationChains[0] ?? 'ethereum';
+    const nextToChain = defaultBridgeDestination(bridgeDestinationChains.map(id => ({ id })))?.id ?? 'ethereum';
     setBridgeAmount('');
     setBridgeToChain(nextToChain);
     setBridgeDestinationWalletId(null);
@@ -5278,11 +5282,13 @@ function GrapeApp() {
       const nextQuote = await getWalletBridgeQuote({
         state: walletState,
         wallet: selectedWallet,
+        asset: bridgeAsset,
         amount: bridgeAmount.trim(),
         toChain: bridgeToChain,
         destinationAddress: bridgeRecipient
       });
       if (requestId !== bridgeRequestRef.current) return;
+      validateBridgeQuoteSelection(nextQuote, selectedWallet.chain, bridgeToChain, bridgeAsset, selectedWallet.address);
       setBridgeQuote(nextQuote);
       setBridgeSelectedRouteId(nextQuote.selectedRouteId);
     } catch (unknownError) {
@@ -5306,15 +5312,18 @@ function GrapeApp() {
       return;
     }
 
+    try { validateBridgeQuoteSelection(bridgeQuote, selectedWallet.chain, bridgeToChain, bridgeAsset, selectedWallet.address); }
+    catch (error) { setBridgeError(error instanceof Error ? error.message : 'Bridge asset changed.'); setBridgeQuote(null); return; }
+
     if (!reviewed) {
       const requestId = bridgeRequestRef.current;
       const epoch = approvalEpoch.current;
       setBridgeExecuteLoading(true);
       try {
         const prepared = await prepareWalletRoute({ wallet: selectedWallet, quoteResponse: activeRoute.quoteResponse,
-          nativeAmountRaw: getRouteNativeAmount(activeRoute.fromAmountUi, selectedWallet.chain) });
+          bridgeAsset, nativeAmountRaw: bridgeAsset === 'USDC' ? 0n : getRouteNativeAmount(activeRoute.fromAmountUi, selectedWallet.chain) });
         if (requestId !== bridgeRequestRef.current || epoch !== approvalEpoch.current) return;
-        showTransactionReview('Review bridge', [{ label: 'You send', value: `${activeRoute.fromAmountUi} ${activeRoute.fromSymbol}` }, { label: 'Estimated receive', value: `${activeRoute.toAmountUi} ${activeRoute.toSymbol}` }, { label: 'Recipient', value: bridgeRecipient }, { label: 'Destination network', value: bridgeToChain }, { label: 'Route', value: activeRoute.label }, { label: 'Provider fee estimate', value: activeRoute.feeUsd ? `$${activeRoute.feeUsd} (may include network costs)` : 'Not provided; check the quoted send/receive amounts' }, { label: 'Estimated source network fee', value: `${prepared.fee} ${prepared.symbol}` }, { label: 'Source fee and account reserve', value: `${prepared.reserve} ${prepared.symbol}` }], () => handleExecuteBridge(true, prepared));
+        showTransactionReview('Review bridge', [{ label: 'You send', value: `${activeRoute.fromAmountUi} ${activeRoute.fromSymbol}` }, { label: 'Estimated receive', value: `${activeRoute.toAmountUi} ${activeRoute.toSymbol}` }, { label: 'Recipient', value: bridgeRecipient }, { label: 'Destination network', value: bridgeToChain }, { label: 'Route', value: activeRoute.label }, ...(bridgeAsset === 'USDC' && selectedWallet.chain !== 'solana' ? [{ label: 'USDC approval', value: 'If needed, approve only the quoted USDC amount before bridging. Fees include approval.' }] : []), { label: 'Provider fee estimate', value: activeRoute.feeUsd ? `$${activeRoute.feeUsd} (may include network costs)` : 'Not provided; check the quoted send/receive amounts' }, { label: 'Estimated source network fee', value: `${prepared.fee} ${prepared.symbol}` }, { label: 'Source fee and account reserve', value: `${prepared.reserve} ${prepared.symbol}` }], () => handleExecuteBridge(true, prepared));
       } catch (cause) { if (requestId === bridgeRequestRef.current) setBridgeError(cause instanceof Error ? cause.message : 'Unable to prepare route fees.'); }
       finally { setBridgeExecuteLoading(false); }
       return;
@@ -5327,6 +5336,7 @@ function GrapeApp() {
       const result = await executeWalletBridge({
         state: walletState,
         wallet: selectedWallet,
+        asset: bridgeAsset,
         quoteResponse: activeRoute.quoteResponse,
         toChain: bridgeToChain,
         destinationAddress: bridgeRecipient,
@@ -9067,6 +9077,7 @@ function GrapeApp() {
 
   function renderBridgeTab() {
     const bridgeNativeAsset = assets.find((asset) => asset.tokenType === 'native' && asset.chain === selectedWallet?.chain) ?? null;
+    const bridgeUsdcAsset = selectedWallet ? assets.find(asset => asset.chain === selectedWallet.chain && (selectedWallet.chain === 'solana' ? asset.address === BRIDGE_USDC_ADDRESS.solana : asset.address?.toLowerCase() === BRIDGE_USDC_ADDRESS[selectedWallet.chain]?.toLowerCase())) : undefined;
     if (
       bridgeToChain === 'zcash' &&
       bridgeZcashReview &&
@@ -9121,6 +9132,8 @@ function GrapeApp() {
           </Pressable>
           <Text style={styles.sectionTitle}>Bridge</Text>
           <Text style={styles.sectionHint}>Bridge to your own wallet or any recipient on another supported chain.</Text>
+          {selectedWallet && BRIDGE_USDC_ADDRESS[selectedWallet.chain] ? <SegmentedButtons value={bridgeAsset} onValueChange={value => { bridgeRequestRef.current += 1; setBridgeAsset(value as BridgeAsset); setBridgeAmount(''); setBridgeQuote(null); }} buttons={[{ value: 'native', label: bridgeToken(selectedWallet.chain).symbol }, { value: 'USDC', label: 'USDC → USDC' }]} style={styles.paperSegments} /> : null}
+          {bridgeAsset === 'USDC' ? <Text style={styles.sectionHint}>Available: {walletState.privacyMode ? '•••• USDC' : bridgeUsdcAsset?.amountLabel ?? '0 USDC'}. Receive Circle-issued USDC on the destination chain. Keep {selectedWallet ? bridgeToken(selectedWallet.chain).symbol : 'native coins'} for network fees.</Text> : null}
         </View>
 
         <View style={[styles.sectionCard, styles.formCard]}>
@@ -9171,7 +9184,7 @@ function GrapeApp() {
           <PaperTextInput
             value={bridgeAmount}
             onChangeText={value => setBridgeAmount(normalizeDecimalSeparator(value))}
-            placeholder={selectedWallet ? `Amount in ${selectedWallet.chain === 'solana' ? 'SOL' : selectedWallet.chain === 'ethereum' ? 'ETH' : selectedWallet.chain === 'monad' ? 'MON' : 'asset'}` : 'Amount'}
+            placeholder={selectedWallet ? `Amount in ${bridgeToken(selectedWallet.chain, bridgeAsset).symbol}` : 'Amount'}
             keyboardType="decimal-pad"
             mode="outlined"
             style={styles.paperInput}
@@ -9179,7 +9192,7 @@ function GrapeApp() {
             outlineStyle={styles.paperOutline}
             textColor={activeTheme.text}
           />
-          {bridgeToChain !== 'zcash' ? <PaperButton accessibilityLabel="Use maximum bridge amount after fees" disabled={bridgeQuoteLoading || bridgeExecuteLoading || !bridgeRecipientValid} onPress={() => void setBridgeMaximum()}>Max after fees</PaperButton> : null}
+          {bridgeToChain !== 'zcash' ? <PaperButton accessibilityLabel="Use maximum bridge amount after fees" disabled={bridgeQuoteLoading || bridgeExecuteLoading || !bridgeRecipientValid} onPress={() => void setBridgeMaximum()}>{bridgeAsset === 'USDC' ? 'Max USDC' : 'Max after fees'}</PaperButton> : null}
           {bridgeError ? <Text style={styles.errorText}>{redactRpcDetails(bridgeError)}</Text> : null}
           <PaperButton
             mode="contained"

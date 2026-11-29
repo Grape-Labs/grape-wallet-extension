@@ -1,3 +1,4 @@
+import { validateBridgeQuoteSelection, BRIDGE_USDC_ADDRESS, defaultBridgeDestination, type BridgeAsset } from '../../shared/lifi';
 import { FoxMissionBadge } from './FoxMissionBadge';
 import { FOX_COLLECTIONS } from '../../shared/fox-missions';
 import { NftDetailView, nftResourceUrl, type NftJsonMetadata } from './NftDetailView';
@@ -1697,6 +1698,7 @@ function PopupPage() {
   const [bridgeDestinationWalletId, setBridgeDestinationWalletId] = useState('');
   const [bridgeExternalAddress, setBridgeExternalAddress] = useState('');
   const [bridgeZcashReview, setBridgeZcashReview] = useState(false);
+  const [bridgeAsset, setBridgeAsset] = useState<BridgeAsset>('native');
   const [bridgeAmount, setBridgeAmount] = useState('');
   const [bridgePassword, setBridgePassword] = useState('');
   const [bridgeQuote, setBridgeQuote] = useState<WalletBridgeQuoteResponse | null>(null);
@@ -3459,10 +3461,12 @@ function PopupPage() {
       setBridgeResult(null);
       const quote = await sendRuntimeMessage<WalletBridgeQuoteResponse>({
         type: 'wallet_get_bridge_quote',
+        asset: bridgeAsset,
         amount: bridgeAmount,
         toChain: bridgeDestinationChain,
         destinationAddress: bridgeDestinationAddress
       });
+      validateBridgeQuoteSelection(quote, selectedChainValue, bridgeDestinationChain, bridgeAsset, state?.activeAccount?.publicKey ?? '');
       if (bridgeQuoteRequestRef.current === requestId) {
         setBridgeQuote(quote);
         setBridgeSelectedRouteId(quote.selectedRouteId);
@@ -3497,8 +3501,10 @@ function PopupPage() {
     try {
       setSubmittingBridge(true);
       setBridgeError(null);
+      validateBridgeQuoteSelection(bridgeQuote, selectedChainValue, bridgeDestinationChain, bridgeAsset, state?.activeAccount?.publicKey ?? '');
       const result = await sendRuntimeMessage<WalletBridgeExecuteResponse>({
         type: 'wallet_execute_bridge',
+        asset: bridgeAsset,
         quoteResponse: activeRoute.quoteResponse,
         toChain: bridgeDestinationChain,
         destinationAddress: bridgeDestinationAddress,
@@ -4473,6 +4479,7 @@ function PopupPage() {
       VISIBLE_CHAIN_OPTIONS.filter(
         (chain) =>
           chain.id !== selectedChain &&
+          (bridgeAsset === 'native' || Boolean(BRIDGE_USDC_ADDRESS[chain.id])) &&
           (
             getSupportedBridgeDestinations(selectedChain).includes(chain.id) ||
             (
@@ -4482,8 +4489,16 @@ function PopupPage() {
             )
           )
       ),
-    [selectedChain, wallet.wallets]
+    [selectedChain, wallet.wallets, bridgeAsset]
   );
+
+  useEffect(() => {
+    bridgeQuoteRequestRef.current = 0;
+    setBridgeAsset('native');
+    setBridgeAmount('');
+    setBridgeQuote(null);
+    setBridgeResult(null);
+  }, [selectedChain]);
 
   const bridgeDestinationWallets = useMemo(
     () =>
@@ -4510,7 +4525,7 @@ function PopupPage() {
     setBridgeSelectedRouteId(null);
     setBridgeZcashReview(false);
     setBridgeError(null);
-  }, [bridgeDestinationAddress, bridgeDestinationChain, bridgeAmount]);
+  }, [bridgeDestinationAddress, bridgeDestinationChain, bridgeAmount, bridgeAsset]);
 
   useEffect(() => {
     if (bridgeDestinationChainOptions.length === 0) {
@@ -4523,7 +4538,7 @@ function PopupPage() {
       !bridgeDestinationChain ||
       !bridgeDestinationChainOptions.some((option) => option.id === bridgeDestinationChain)
     ) {
-      setBridgeDestinationChain(bridgeDestinationChainOptions[0].id);
+      setBridgeDestinationChain(defaultBridgeDestination(bridgeDestinationChainOptions)!.id);
     }
   }, [bridgeDestinationChain, bridgeDestinationChainOptions]);
 
@@ -4566,6 +4581,7 @@ function PopupPage() {
     };
   }, [
     bridgeAmount,
+    bridgeAsset,
     bridgeDestinationChain,
     bridgeDestinationWalletId,
     bridgeDestinationAddress,
@@ -9919,8 +9935,11 @@ function PopupPage() {
     const sourceChainOption = VISIBLE_CHAIN_OPTIONS.find((option) => option.id === selectedChain) ?? VISIBLE_CHAIN_OPTIONS[0];
     const destinationChainOption =
       VISIBLE_CHAIN_OPTIONS.find((option) => option.id === bridgeDestinationChain) ?? bridgeDestinationChainOptions[0] ?? null;
-    const sourceSymbol = assets.nativeSymbol ?? LIFI_NATIVE_SYMBOL[selectedChain];
-    const sourceName = assets.nativeName ?? sourceChainOption?.label ?? sourceSymbol;
+    const stablecoin = bridgeAsset === 'USDC';
+    const sourceToken = stablecoin ? assets.tokens.find(token => selectedChain === 'solana' ? token.mint === BRIDGE_USDC_ADDRESS[selectedChain] : token.mint.toLowerCase() === BRIDGE_USDC_ADDRESS[selectedChain]?.toLowerCase()) : undefined;
+    const sourceSymbol = stablecoin ? 'USDC' : assets.nativeSymbol ?? LIFI_NATIVE_SYMBOL[selectedChain];
+    const sourceName = stablecoin ? 'USD Coin' : assets.nativeName ?? sourceChainOption?.label ?? sourceSymbol;
+    const bridgeSourceBalance = stablecoin ? `${sourceToken ? formatTokenAmount(sourceToken) : '0'} USDC` : homeBalance;
     const activeBridgeRoute =
       bridgeQuote?.routes.find((route) => route.id === bridgeSelectedRouteId) ??
       bridgeQuote?.routes[0] ??
@@ -10042,11 +10061,13 @@ function PopupPage() {
             <h2>Bridge</h2>
           </div>
 
+          <label className="stack"><span className="send-field-label">Asset to bridge</span><select aria-label="Bridge asset" value={bridgeAsset} disabled={submittingBridge} onChange={event => { bridgeQuoteRequestRef.current = 0; setBridgeAsset(event.target.value as BridgeAsset); setBridgeAmount(''); setBridgeQuote(null); setBridgeResult(null); }}><option value="native">{assets.nativeSymbol ?? LIFI_NATIVE_SYMBOL[selectedChain]} → destination native coin</option>{BRIDGE_USDC_ADDRESS[selectedChain] ? <option value="USDC">USDC → USDC</option> : null}</select></label>
+          {stablecoin ? <p className="muted">Send USDC and receive Circle-issued USDC on the destination chain. Keep {LIFI_NATIVE_SYMBOL[selectedChain]} in your wallet for network fees.{selectedChain === 'ethereum' || selectedChain === 'monad' ? ' If needed, confirming also approves the quoted USDC amount before bridging.' : ''}</p> : null}
           <div className="swap-flow-shell bridge-flow-shell">
             <section className="swap-leg">
               <div className="swap-leg-header">
                 <span className="send-field-label">From</span>
-                <span className="bridge-source-balance">{privacyMode ? 'Balance hidden' : `Available ${homeBalance}`}</span>
+                <span className="bridge-source-balance">{privacyMode ? 'Balance hidden' : `Available ${bridgeSourceBalance}`}</span>
               </div>
               <div className="swap-leg-main">
                 <div className="send-select-shell swap-select-shell bridge-source-shell">
@@ -10055,9 +10076,9 @@ function PopupPage() {
                       id: selectedChain,
                       name: sourceName,
                       symbol: sourceSymbol,
-                      balance: privacyMode ? '***' : homeBalance,
-                      logoUri: assets.nativeLogoUri,
-                      sol: isSolanaChain
+                      balance: privacyMode ? '***' : bridgeSourceBalance,
+                      logoUri: stablecoin ? sourceToken?.logoUri : assets.nativeLogoUri,
+                      sol: !stablecoin && isSolanaChain
                     }}
                     privacyMode={privacyMode}
                   />
@@ -10085,7 +10106,7 @@ function PopupPage() {
 
             <section className="swap-leg">
               <div className="swap-leg-header">
-                <span className="send-field-label">To</span>
+                <span className="send-field-label">{stablecoin ? 'To · USDC' : 'To'}</span>
               </div>
 
               <div className="bridge-destination-grid">

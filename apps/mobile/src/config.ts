@@ -1,3 +1,4 @@
+import { bridgeToken, validateBridgeAssetQuote, assertBridgeRecipient, type BridgeAsset, type BridgeAssetQuote } from '@grape/core';
 import { resolvePrivacyRpc } from '../privacy-rpc-config.cjs';
 import { DEFAULT_SOLANA_MAINNET_RPC_URL } from '@grape/core';
 import { requestRouteJson } from './routeRequest';
@@ -515,7 +516,7 @@ export async function fetchMobileShyftWalletTokens(wallet: string, network: 'mai
   return normalizedEntries.sort((left, right) => (right.balanceUi ?? 0) - (left.balanceUi ?? 0));
 }
 
-type MobileLifiQuoteResponse = {
+type MobileLifiQuoteResponse = BridgeAssetQuote & {
   estimate?: {
     fromAmount?: string;
     toAmount?: string;
@@ -598,7 +599,7 @@ const MOBILE_LIFI_CHAIN_ALIASES = {
 } as const;
 const MOBILE_LIFI_FALLBACK_CHAIN_IDS = {
   solana: '1151111081099710',
-  sui: '784',
+  sui: '9270000000000000',
   monad: '143',
   ethereum: '1'
 } as const;
@@ -692,7 +693,9 @@ export function isMobileBridgeRouteSupported(
 }
 
 async function fetchMobileLifiChains() {
-  const response = await fetchMobileLifiJson<MobileLifiChainResponse>('/chains');
+  const params = new URLSearchParams();
+  for (const type of ['EVM', 'SVM', 'MVM']) params.append('chainTypes', type);
+  const response = await fetchMobileLifiJson<MobileLifiChainResponse>('/chains', params);
   return response.chains ?? [];
 }
 
@@ -728,6 +731,7 @@ function formatBaseUnits(rawAmount: string, decimals: number): string {
 }
 
 export async function fetchMobileNativeBridgeQuote(input: {
+  asset?: BridgeAsset;
   fromChain: 'solana' | 'ethereum' | 'monad';
   toChain: 'solana' | 'ethereum' | 'monad' | 'sui';
   amountRaw: string;
@@ -743,11 +747,12 @@ export async function fetchMobileNativeBridgeQuote(input: {
     resolveMobileLifiChainId(input.toChain)
   ]);
 
+  const fromToken = bridgeToken(input.fromChain, input.asset), toToken = bridgeToken(input.toChain, input.asset);
   const params = new URLSearchParams({
     fromChain: fromChainId,
     toChain: toChainId,
-    fromToken: MOBILE_LIFI_NATIVE_TOKEN_ADDRESS[input.fromChain],
-    toToken: MOBILE_LIFI_NATIVE_TOKEN_ADDRESS[input.toChain],
+    fromToken: fromToken.address,
+    toToken: toToken.address,
     fromAmount: input.amountRaw,
     fromAddress: input.fromAddress,
     toAddress: input.toAddress,
@@ -774,10 +779,15 @@ export async function fetchMobileNativeBridgeQuote(input: {
         return null;
       }
 
-      const fromSymbol = quote.estimate?.fromToken?.symbol ?? MOBILE_LIFI_NATIVE_SYMBOL[input.fromChain];
-      const toSymbol = quote.estimate?.toToken?.symbol ?? MOBILE_LIFI_NATIVE_SYMBOL[input.toChain];
-      const fromDecimals = quote.estimate?.fromToken?.decimals ?? MOBILE_LIFI_NATIVE_DECIMALS[input.fromChain];
-      const toDecimals = quote.estimate?.toToken?.decimals ?? MOBILE_LIFI_NATIVE_DECIMALS[input.toChain];
+      try {
+        validateBridgeAssetQuote(quote, input.fromChain, input.toChain, input.asset ?? 'native', input.fromAddress);
+        assertBridgeRecipient(quote, input.toChain, input.toAddress);
+        if (quote.action?.fromAmount !== input.amountRaw) throw new Error('Bridge amount changed. Request a new quote.');
+      } catch (error) { quoteErrors.push(error instanceof Error ? error : new Error('Invalid bridge quote.')); return null; }
+      const fromSymbol = fromToken.symbol;
+      const toSymbol = toToken.symbol;
+      const fromDecimals = fromToken.decimals;
+      const toDecimals = toToken.decimals;
       const routeSteps = (quote.includedSteps ?? quote.steps ?? [])
         .map((step) => step.toolDetails?.name?.trim())
         .filter((label): label is string => Boolean(label));

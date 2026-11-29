@@ -1,3 +1,5 @@
+import { bridgeToken, validateBridgeAssetQuote, type BridgeAsset } from '@grape/core';
+export { bridgeToken, BRIDGE_USDC_ADDRESS, defaultBridgeDestination, validateBridgeAssetQuote, validateBridgeQuoteSelection, type BridgeAsset } from '@grape/core';
 import type { GrapeChain } from '@grape/core';
 
 const LIFI_BASE_URL = 'https://li.quest/v1';
@@ -13,7 +15,7 @@ const CHAIN_ALIASES: Record<GrapeChain, string[]> = {
 
 const FALLBACK_CHAIN_IDS: Partial<Record<GrapeChain, string>> = {
   solana: '1151111081099710',
-  sui: '784',
+  sui: '9270000000000000',
   monad: '143',
   ethereum: '1'
 };
@@ -215,7 +217,9 @@ async function fetchLifiJson<T>(path: string, params?: URLSearchParams): Promise
 }
 
 export async function fetchLifiChains(): Promise<NonNullable<LifiChainResponse['chains']>> {
-  const response = await fetchLifiJson<LifiChainResponse>('/chains');
+  const params = new URLSearchParams();
+  for (const type of ['EVM', 'SVM', 'MVM']) params.append('chainTypes', type);
+  const response = await fetchLifiJson<LifiChainResponse>('/chains', params);
   return response.chains ?? [];
 }
 
@@ -243,6 +247,7 @@ export async function resolveLifiChainId(chain: GrapeChain): Promise<string> {
 export async function fetchNativeBridgeQuote(input: {
   fromChain: GrapeChain;
   toChain: GrapeChain;
+  asset?: BridgeAsset;
   amountRaw: string;
   fromAddress: string;
   toAddress: string;
@@ -256,11 +261,12 @@ export async function fetchNativeBridgeQuote(input: {
     resolveLifiChainId(input.toChain)
   ]);
 
+  const fromToken = bridgeToken(input.fromChain, input.asset), toToken = bridgeToken(input.toChain, input.asset);
   const params = new URLSearchParams({
     fromChain: fromChainId,
     toChain: toChainId,
-    fromToken: LIFI_NATIVE_TOKEN_ADDRESS[input.fromChain],
-    toToken: LIFI_NATIVE_TOKEN_ADDRESS[input.toChain],
+    fromToken: fromToken.address,
+    toToken: toToken.address,
     fromAmount: input.amountRaw,
     fromAddress: input.fromAddress,
     toAddress: input.toAddress,
@@ -287,10 +293,16 @@ export async function fetchNativeBridgeQuote(input: {
         return null;
       }
 
-      const fromSymbol = quote.estimate?.fromToken?.symbol ?? LIFI_NATIVE_SYMBOL[input.fromChain];
-      const toSymbol = quote.estimate?.toToken?.symbol ?? LIFI_NATIVE_SYMBOL[input.toChain];
-      const fromDecimals = quote.estimate?.fromToken?.decimals ?? LIFI_NATIVE_DECIMALS[input.fromChain];
-      const toDecimals = quote.estimate?.toToken?.decimals ?? LIFI_NATIVE_DECIMALS[input.toChain];
+      try {
+        validateBridgeAssetQuote(quote, input.fromChain, input.toChain, input.asset ?? 'native', input.fromAddress);
+        if (quote.action?.fromAmount !== input.amountRaw || (input.toChain === 'solana' ? quote.action?.toAddress !== input.toAddress : quote.action?.toAddress?.toLowerCase() !== input.toAddress.toLowerCase())) throw new Error('Bridge amount or destination changed. Request a new quote.');
+      }
+      catch (error) { quoteErrors.push(error instanceof Error ? error : new Error('Invalid bridge quote.')); return null; }
+
+      const fromSymbol = quote.action?.fromToken?.symbol ?? quote.estimate?.fromToken?.symbol ?? fromToken.symbol;
+      const toSymbol = quote.action?.toToken?.symbol ?? quote.estimate?.toToken?.symbol ?? toToken.symbol;
+      const fromDecimals = quote.action?.fromToken?.decimals ?? quote.estimate?.fromToken?.decimals ?? fromToken.decimals;
+      const toDecimals = quote.action?.toToken?.decimals ?? quote.estimate?.toToken?.decimals ?? toToken.decimals;
       const routeSteps = (quote.includedSteps ?? quote.steps ?? [])
         .map((step) => step.toolDetails?.name?.trim())
         .filter((label): label is string => Boolean(label));

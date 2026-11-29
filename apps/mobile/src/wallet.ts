@@ -1,3 +1,5 @@
+import { estimateUsdcBridgeFees } from './bridgeFees';
+import { bridgeToken, validateBridgeAssetQuote, type BridgeAsset, type BridgeAssetQuote } from '@grape/core';
 import { getSolanaWireMessage, readSolanaSwapBalance, solanaSwapRpc } from './solanaSwapRpc';
 import { assertPreparedRoute, assertRouteBudget, findRouteMaximum } from './routeFees';
 import { recoverSubmissionJournal } from './submissionJournal';
@@ -1075,32 +1077,15 @@ function resolveBridgeDestination(state: MobileWalletState, chain: GrapeChain, w
   return wallet;
 }
 
-function getBridgeAmountUi(
-  quoteResponse: Record<string, unknown>,
-  side: 'from' | 'to',
-  fallback: string
-) {
-  const estimate =
-    typeof quoteResponse.estimate === 'object' && quoteResponse.estimate
-      ? (quoteResponse.estimate as { fromAmount?: string; toAmount?: string })
-      : null;
-  return side === 'from' ? estimate?.fromAmount ?? fallback : estimate?.toAmount ?? '0';
+function getBridgeAmountUi(quote: Record<string, unknown>, side: 'from' | 'to', fallback: string) {
+  const value = quote as { action?: { fromAmount?: string; fromToken?: { decimals: number }; toToken?: { decimals: number } }; estimate?: { fromAmount?: string; toAmount?: string } };
+  const raw = side === 'from' ? value.action?.fromAmount ?? value.estimate?.fromAmount : value.estimate?.toAmount;
+  const decimals = value.action?.[side === 'from' ? 'fromToken' : 'toToken']?.decimals;
+  return raw != null && decimals != null ? formatBaseUnits(BigInt(raw), decimals) : fallback;
 }
-
-function getBridgeSymbol(
-  quoteResponse: Record<string, unknown>,
-  side: 'from' | 'to',
-  fallback: string
-) {
-  const estimate =
-    typeof quoteResponse.estimate === 'object' && quoteResponse.estimate
-      ? (quoteResponse.estimate as {
-          fromToken?: { symbol?: string };
-          toToken?: { symbol?: string };
-        })
-      : null;
-
-  return side === 'from' ? estimate?.fromToken?.symbol ?? fallback : estimate?.toToken?.symbol ?? fallback;
+function getBridgeSymbol(quote: Record<string, unknown>, side: 'from' | 'to', fallback: string) {
+  const value = quote as { action?: { fromToken?: { symbol: string }; toToken?: { symbol: string } } };
+  return value.action?.[side === 'from' ? 'fromToken' : 'toToken']?.symbol ?? fallback;
 }
 
 export async function getWalletSwapQuote(input: {
@@ -1206,16 +1191,16 @@ export async function getZcashSubmissionStatus(signature: string): Promise<'succ
 export type PreparedMobileRoute = {
   walletId: string; walletAddress: string; chain: GrapeChain; quoteKey: string; expiresAt: number; serialized?: string;
   request?: { to: string; data?: string; value?: string; gas: string; gasPrice: string };
-  fee: string; reserve: string; symbol: string; reserveRaw: bigint; nativeAmountRaw: bigint;
+  fee: string; reserve: string; symbol: string; reserveRaw: bigint; nativeAmountRaw: bigint; bridgeAsset?: BridgeAsset;
 };
 
 export async function prepareWalletRoute(input: {
-  wallet: MobileWallet; quoteResponse: Record<string, unknown>; nativeAmountRaw: bigint; swap?: boolean;
+  wallet: MobileWallet; quoteResponse: Record<string, unknown>; nativeAmountRaw: bigint; swap?: boolean; bridgeAsset?: BridgeAsset;
   serialized?: string;
 }): Promise<PreparedMobileRoute> {
   if (input.wallet.source === 'ledger') throw new Error('Ledger route execution is not available on mobile yet.');
   const chain = input.wallet.chain;
-  const base = { walletId: input.wallet.id, walletAddress: input.wallet.address, chain, quoteKey: JSON.stringify(input.quoteResponse), expiresAt: Date.now() + 45_000, nativeAmountRaw: input.nativeAmountRaw };
+  const base = { walletId: input.wallet.id, walletAddress: input.wallet.address, chain, quoteKey: JSON.stringify(input.quoteResponse), expiresAt: Date.now() + 45_000, bridgeAsset: input.bridgeAsset, nativeAmountRaw: input.nativeAmountRaw };
   if (chain === 'solana') {
     const rpcUrl = getMobileSolanaRpcUrl();
     const serialized = input.serialized ?? (input.swap
@@ -1242,6 +1227,13 @@ export async function prepareWalletRoute(input: {
   const request = extractExecutableBridgeTransactionRequest(input.quoteResponse, chain);
   if (!request?.to) throw new Error('Route transaction is unavailable.');
   const client = chain === 'ethereum' ? loadEthereumModule().createEthereumPublicClient(DEFAULT_EVM_NETWORK, getMobileEthereumRpcUrl()) : loadMonadModule().createMonadPublicClient(DEFAULT_EVM_NETWORK, getMobileMonadRpcUrl());
+  if (input.bridgeAsset === 'USDC') {
+    const toChainId = String((input.quoteResponse as BridgeAssetQuote).action?.toChainId);
+    const toChain = toChainId === '1' ? 'ethereum' : toChainId === '143' ? 'monad' : toChainId === '1151111081099710' ? 'solana' : toChainId === '9270000000000000' ? 'sui' : null;
+    if (!toChain) throw new Error('Unknown bridge destination network.');
+    const { gas, gasPrice, feeWei, reserveRaw } = await estimateUsdcBridgeFees(client as ReturnType<ReturnType<typeof loadEthereumModule>['createEthereumPublicClient']>, { quote: input.quoteResponse, chain, toChain, owner: input.wallet.address, to: request.to, data: request.data, value: request.value });
+    return { ...base, request: { to: request.to, data: request.data, value: request.value, gas: gas.toString(), gasPrice: gasPrice.toString() }, fee: formatBaseUnits(feeWei, 18), reserve: formatBaseUnits(reserveRaw, 18), reserveRaw, symbol: chain === 'ethereum' ? 'ETH' : 'MON' };
+  }
   const { gas, gasPrice, feeWei, reserveWei: reserveRaw } = await loadEthereumModule().estimateEvmRoute(client as ReturnType<ReturnType<typeof loadEthereumModule>['createEthereumPublicClient']>, {
     sender: input.wallet.address, to: request.to, data: request.data, value: request.value,
     nativeAmountRaw: input.nativeAmountRaw, chargeGasLimit: chain === 'monad'
@@ -1254,7 +1246,7 @@ async function validatePreparedWalletRoute(wallet: MobileWallet, quoteResponse: 
   if (!prepared) throw new Error('Review route fees before signing.');
   if (prepared.chain !== wallet.chain || prepared.walletAddress !== wallet.address) throw new Error('Route account changed. Review a fresh quote.');
   assertPreparedRoute(prepared, wallet.id, JSON.stringify(quoteResponse));
-  const current = await prepareWalletRoute({ wallet, quoteResponse, nativeAmountRaw: prepared.nativeAmountRaw, swap, serialized: prepared.serialized });
+  const current = await prepareWalletRoute({ wallet, quoteResponse, nativeAmountRaw: prepared.nativeAmountRaw, swap, bridgeAsset: prepared.bridgeAsset, serialized: prepared.serialized });
   assertRouteBudget(prepared, current);
   return prepared;
 }
@@ -1293,6 +1285,11 @@ export async function getWalletSwapMaximum(input: { wallet: MobileWallet; inputA
 }
 
 export async function getWalletBridgeMaximum(input: Parameters<typeof getWalletBridgeQuote>[0]) {
+  if (input.asset === 'USDC') {
+    const token = bridgeToken(input.wallet.chain, 'USDC');
+    const amount = await getWalletSwapBalance(input.wallet, { id: token.address, name: 'USD Coin', symbol: 'USDC', amountLabel: '', valueLabel: '', chain: input.wallet.chain, address: token.address, decimals: 6, tokenType: input.wallet.chain === 'solana' ? 'spl' : 'erc20' });
+    return { amount, quote: await getWalletBridgeQuote({ ...input, amount }) };
+  }
   const decimals = input.wallet.chain === 'solana' ? 9 : 18;
   const result = await findRouteMaximum({ balance: await getNativeWalletBalance(input.wallet),
     quote: amount => getWalletBridgeQuote({ ...input, amount: formatBaseUnits(amount, decimals) }),
@@ -1351,6 +1348,7 @@ export async function executeWalletSwap(input: {
 }
 
 export async function getWalletBridgeQuote(input: {
+  asset?: BridgeAsset;
   state: MobileWalletState;
   wallet: MobileWallet;
   amount: string;
@@ -1371,10 +1369,11 @@ export async function getWalletBridgeQuote(input: {
   }
 
   const destinationWallet = resolveBridgeDestination(input.state, input.toChain, input.destinationWalletId, input.destinationAddress);
-  const decimals = input.wallet.chain === 'solana' ? 9 : 18;
+  const decimals = bridgeToken(input.wallet.chain, input.asset).decimals;
   const amountRaw = parseDecimalAmount(input.amount, decimals).toString();
 
   return fetchMobileNativeBridgeQuote({
+    asset: input.asset,
     fromChain: input.wallet.chain as 'solana' | 'ethereum' | 'monad',
     toChain: destinationWallet.chain as 'solana' | 'ethereum' | 'monad' | 'sui',
     amountRaw,
@@ -1384,6 +1383,7 @@ export async function getWalletBridgeQuote(input: {
 }
 
 export async function executeWalletBridge(input: {
+  asset?: BridgeAsset;
   prepared?: PreparedMobileRoute;
   state: MobileWalletState;
   wallet: MobileWallet;
@@ -1397,6 +1397,8 @@ export async function executeWalletBridge(input: {
   }
   const destinationWallet = resolveBridgeDestination(input.state, input.toChain, input.destinationWalletId, input.destinationAddress);
   assertBridgeRecipient(input.quoteResponse, input.toChain, destinationWallet.address);
+  const approval = validateBridgeAssetQuote(input.quoteResponse as BridgeAssetQuote, input.wallet.chain, input.toChain, input.asset ?? 'native', input.wallet.address);
+  if ((input.prepared?.bridgeAsset ?? 'native') !== (input.asset ?? 'native')) throw new Error('Bridge asset changed. Review a fresh quote.');
   const prepared = await validatePreparedWalletRoute(input.wallet, input.quoteResponse, input.prepared, false);
   const transactionRequest = prepared.request ?? { data: prepared.serialized, to: undefined, value: undefined, gas: undefined, gasPrice: undefined };
   if (!transactionRequest) {
