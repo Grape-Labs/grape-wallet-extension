@@ -1,3 +1,4 @@
+import { eraseLocalWalletData } from './walletReset';
 import { estimateUsdcBridgeFees } from './bridgeFees';
 import { bridgeToken, validateBridgeAssetQuote, type BridgeAsset, type BridgeAssetQuote } from '@grape/core';
 import { getSolanaWireMessage, readSolanaSwapBalance, solanaSwapRpc } from './solanaSwapRpc';
@@ -729,6 +730,17 @@ export async function createMobileLedgerWalletState(input: {
     passwordHash
   };
   return addMobileLedgerWallets({ state: baseState, deviceId: input.deviceId, accounts: input.accounts });
+}
+
+/** Local recovery path: no forgotten app password is required to erase this installation. */
+export async function resetMobileWalletState(state: MobileWalletState): Promise<MobileWalletState> {
+  const raw = await AsyncStorage.getItem(STORAGE_KEY);
+  const persisted = raw ? JSON.parse(raw) as MobileWalletState : null;
+  const refs = [...state.wallets, ...(persisted?.wallets ?? [])].map(wallet => wallet.secretRef).filter(Boolean);
+  const secretKeys = refs.flatMap(getSecureStoreKeyCandidates);
+  secretKeys.push('grape.solana-rpc.v1');
+  await eraseLocalWalletData({ secretKeys, storage: AsyncStorage, deleteSecret: deleteItemAsync });
+  return createEmptyMobileWalletState();
 }
 
 export async function removeMobileWallet(input: {

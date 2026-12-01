@@ -1,3 +1,5 @@
+import { WalletResetLink } from './src/WalletResetLink';
+import { resetMobileWalletState } from './src/wallet';
 import { bridgeToken, BRIDGE_USDC_ADDRESS, defaultBridgeDestination, validateBridgeQuoteSelection, type BridgeAsset } from '@grape/core';
 import { NativePrivateBalanceGuide } from './src/NativePrivateBalanceGuide';
 import { NativeSettingsWorkspace, SettingsPanelGrid, MobileSettingsPanel, SettingsQrFrame } from './src/NativeSettingsWorkspace';
@@ -4728,6 +4730,37 @@ function GrapeApp() {
     }
   }
 
+  const walletResetInFlight = useRef(false);
+  async function handleResetWallet() {
+    if (screen !== 'locked' || submitLoading || biometricLoading || walletResetInFlight.current) return;
+    walletResetInFlight.current = true;
+    setSubmitLoading(true);
+    setError(null);
+    approvalEpoch.current += 1;
+    try {
+      const empty = await resetMobileWalletState(walletState);
+      setUnlocked(false);
+      setUnlockPassword('');
+      setSetupPassword(''); setSetupPasswordConfirm('');
+      setImportMnemonic(''); setImportPrivateKey('');
+      setRestorePayload(''); setRestorePairingCode('');
+      setConfirmBackedUp(false); setConfirmPasskeyOnlyAccess(false);
+      setGeneratedMnemonic(createWalletMnemonic(mnemonicLength));
+      setMnemonicAccountCandidates([]); setSelectedMnemonicAccountPaths([]);
+      setExportPassword(''); setExportedPrivateKey(null); setExportReveal(false); setExportVerifiedWalletId(null);
+      setDiscoverApprovalPassword('');
+      setAssets([]); setRemoteActivity([]);
+      setSelectedAssetId(null); setSendAssetId(null);
+      setMobileSolanaCustomRpcUrl(undefined); setSolanaRpcInput('');
+      setWalletState(empty);
+      latestWalletState.current = empty;
+      setSetupStep('choose'); setMainTab('home');
+      setScreen('setup');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Reset could not finish. Please try again.');
+    } finally { walletResetInFlight.current = false; setSubmitLoading(false); }
+  }
+
   async function handleUnlock() {
     if (walletState.passkeyWallet) {
       await handlePasskeyUnlock();
@@ -7140,9 +7173,10 @@ function GrapeApp() {
                 disabled={submitLoading}
                 onPress={() => void handleUnlock()}
               >
-                {submitLoading ? 'Unlocking...' : 'Unlock'}
+                {submitLoading ? walletResetInFlight.current ? 'Resetting...' : 'Unlocking...' : 'Unlock'}
               </PaperButton>
             ) : null}
+            <WalletResetLink label={walletState.passkeyWallet ? 'Can’t unlock?' : `Forgot your ${walletCredentialLabel}?`} muted={activeTheme.muted} disabled={submitLoading || biometricLoading} onReset={handleResetWallet} />
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
