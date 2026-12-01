@@ -1,3 +1,5 @@
+import { createMobileFoxService, type MobileFoxRequest } from './src/foxActions';
+import { submitMobileFoxAction } from './src/wallet';
 import { WalletResetLink } from './src/WalletResetLink';
 import { resetMobileWalletState } from './src/wallet';
 import { bridgeToken, BRIDGE_USDC_ADDRESS, defaultBridgeDestination, validateBridgeQuoteSelection, type BridgeAsset } from '@grape/core';
@@ -1509,6 +1511,8 @@ function GrapeApp() {
   const [sendAmount, setSendAmount] = useState('');
   const [sendLoading, setSendLoading] = useState(false);
   const [stakingBusy, setStakingBusy] = useState(false);
+  const [foxError, setFoxError] = useState<string | null>(null);
+  const [foxNotice, setFoxNotice] = useState<string | null>(null);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [homePrivateValue, setHomePrivateValue] = useState<{ walletId: string; usd: number | null } | null>(null);
   const onPrivateValue = useCallback((walletId: string, usd: number | null) => setHomePrivateValue(current => current?.walletId === walletId && current.usd === usd ? current : { walletId, usd }), []);
@@ -5076,6 +5080,38 @@ function GrapeApp() {
     }) });
   }
 
+  useEffect(() => { setFoxError(null); setFoxNotice(null); }, [selectedWallet?.id]);
+  async function handleReviewFox(request: MobileFoxRequest) {
+    const wallet = selectedWallet;
+    if (!wallet || wallet.chain !== 'solana' || wallet.source === 'ledger' || stakingBusy || !unlocked || screen !== 'ready') return;
+    const epoch = approvalEpoch.current, rpcUrl = getMobileSolanaRpcUrl('mainnet-beta');
+    const authorize = () => { if (approvalEpoch.current !== epoch || AppState.currentState !== 'active' || getSelectedWallet(latestWalletState.current)?.id !== wallet.id || getMobileSolanaRpcUrl('mainnet-beta') !== rpcUrl) throw new Error('Wallet session or RPC changed. Review the Fox action again.'); };
+    setStakingBusy(true); setFoxError(null); setFoxNotice(null);
+    try {
+      const prepared = await createMobileFoxService(rpcUrl).prepare(wallet, request);
+      authorize();
+      const title = request.action === 'stake' ? 'Stake Fox for FOXY' : request.action === 'unstake' ? 'Unstake Fox & claim FOXY' : request.action === 'claim-foxy' ? 'Claim FOXY rewards' : request.action === 'start-mission' ? 'Deploy Fox on mission' : 'Claim Fox mission';
+      showTransactionReview(title, [
+        { label: 'Fox mint', value: request.mint },
+        { label: 'Action details', value: prepared.warning },
+        ...(prepared.powerupName ? [{ label: 'Permanently burned', value: `1 × ${prepared.powerupName}` }] : []),
+        { label: 'Estimated network fee', value: `${(prepared.networkFeeLamports / 1e9).toFixed(9)} SOL` },
+        { label: 'Estimated wallet debit, including setup', value: `${(prepared.estimatedDebitLamports / 1e9).toFixed(9)} SOL` }
+      ], async () => {
+        setStakingBusy(true); setFoxError(null);
+        try {
+          const signature = await submitMobileFoxAction(wallet, prepared, () => { authorize(); if (Date.now() >= prepared.expiresAt) throw new Error('Fox approval expired. Review again.'); });
+          const activity: MobileActivity = { id: signature, signature, chain: 'solana', walletId: wallet.id, type: request.action === 'stake' ? 'stake' : request.action === 'unstake' ? 'unstake' : 'fox-mission', title, subtitle: 'Famous Fox Federation', amountLabel: '1 Fox', timestamp: Date.now(), status: 'unknown', source: 'local', fromAddress: wallet.address };
+          const warning = await saveSubmittedActivity(activity);
+          setFoxNotice(`${title} submitted. Refresh Fox status to check confirmation.${warning}`);
+          void handleRefreshAssets();
+        } catch (cause) { setFoxError(redactRpcDetails(cause instanceof Error ? cause.message : 'Fox submission failed. Refresh its pending status before retrying.')); }
+        finally { setStakingBusy(false); }
+      });
+    } catch (cause) { setFoxError(redactRpcDetails(cause instanceof Error ? cause.message : 'Unable to prepare Fox action.')); }
+    finally { setStakingBusy(false); }
+  }
+
   async function handleReviewStake(request: MobileStakeRequest) {
     const wallet = selectedWallet;
     if (!wallet || wallet.chain !== 'solana' || stakingBusy || !unlocked || screen !== 'ready') return;
@@ -8094,7 +8130,7 @@ function GrapeApp() {
         <View style={dashboardColumns ? tabletLayoutStyles.dashboard : styles.stack}>
         <View style={[styles.section, styles.homeSection, isWide && styles.tabletAssetsCard, dashboardColumns && tabletLayoutStyles.assets]}>
           <PortfolioSectionTabs selected={section} onSelect={openPortfolioSection} palette={activeTheme} disabled={stackRemovalBlocked} stakingAvailable={portfolioStakingAvailable} nftsAvailable={portfolioNftsAvailable} />
-          {section === 'nfts' ? selectedWallet ? <NftsScreen knownAssets={assetsWalletId === selectedWallet?.id ? assets : undefined} key={`${selectedWallet.id}:${selectedWallet.address}`} wallet={selectedWallet} palette={activeTheme} active={nativeRoute === 'nfts'} reduceMotion={reduceMotion} onBack={() => openPortfolioSection('home')} /> : null : section === 'staking' ? renderStakingTab() : <>
+          {section === 'nfts' ? selectedWallet ? <NftsScreen foxBusy={stakingBusy} foxError={foxError} foxNotice={foxNotice} onReviewFox={handleReviewFox} knownAssets={assetsWalletId === selectedWallet?.id ? assets : undefined} key={`${selectedWallet.id}:${selectedWallet.address}`} wallet={selectedWallet} palette={activeTheme} active={nativeRoute === 'nfts'} reduceMotion={reduceMotion} onBack={() => openPortfolioSection('home')} /> : null : section === 'staking' ? renderStakingTab() : <>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionHint}>
               {assetsLoading

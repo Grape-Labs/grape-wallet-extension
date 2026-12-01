@@ -13,6 +13,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./fox-missions": {
+      "types": "./dist/fox-missions.d.ts",
+      "default": "./dist/fox-missions.js"
+    },
+    "./fox-staking": {
+      "types": "./dist/fox-staking.d.ts",
+      "default": "./dist/fox-staking.js"
     }
   },
   "scripts": {
@@ -35,6 +43,8 @@
     "bs58": "^6.0.0",
     "buffer": "^6.0.3",
     "micro-ed25519-hdkey": "^0.1.2",
-    "tweetnacl": "^1.0.3"
+    "tweetnacl": "^1.0.3",
+    "@metaplex-foundation/mpl-token-metadata": "3.4.0",
+    "@noble/hashes": "^2.0.1"
   }
 }

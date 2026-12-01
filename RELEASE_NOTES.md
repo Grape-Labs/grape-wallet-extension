@@ -1,3 +1,52 @@
+# Grape Wallet 0.5.322 — development update
+
+**Updated December 1, 2026.** This entry covers extension and mobile changes since 0.5.312, including the latest mobile reset flow. Mobile changes require a separate app build; they have not been published as a new native release.
+
+## Highlights
+
+- Bridge **USDC → USDC** through LI.FI in the extension and mobile app, with Ethereum as the preferred destination.
+- Review estimated staking returns in SOL and USD, and compare projected returns in the extension.
+- Add supported consumable powerups to Famous Fox missions in the extension.
+- Start over from the mobile lock screen if you have forgotten your app password or passcode.
+
+## USDC bridging — extension and mobile
+
+- Added a USDC asset selector using Circle-issued token addresses. Supported sources are Solana, Ethereum and Monad; available destination routes depend on LI.FI.
+- USDC routes request USDC on both chains. Quotes are checked against the selected asset, wallet and networks before review and execution, preventing a native SOL → ETH quote from being used for a USDC selection.
+- Fixed background message forwarding that dropped the extension's selected bridge asset.
+- Ethereum is the preferred destination when supported. When Ethereum is the source, the default is Solana.
+- Added exact-amount ERC-20 approval handling where required. Mobile fee review accounts for approval and bridge gas separately from the USDC amount, with a **Max USDC** shortcut and corrected amount labels.
+- Sui remains a destination where a route is available; bridging from Sui is not enabled. Existing native-coin and supported Zcash routes remain available.
+
+## Staking and RPC reliability — extension
+
+- Added estimated APR, SOL/year and USD/year summaries based on network inflation, total active stake and validator commission.
+- Added comparisons against another validator or unstaked SOL over 3, 6 or 12 months. These are projections using current estimated rates, not historical returns; they exclude compounding and MEV.
+- Stake accounts load independently of optional validator and yield data. Discovery uses the configured RPC, queries both staking and withdrawal authorities, and returns parsed data without separate per-account requests.
+- Added shared Helius request pacing, rate-limit cooldown handling and RPC timeouts. Slow responses no longer block all subsequent request starts.
+
+## Famous Fox powerups — extension
+
+- Added optional Basic Fishing Rod, Centurion Spear and Green Blade of Cope consumables, with owned balances and a permanent-burn notice in deployment review.
+- Enabled supported single-Fox claims after consumable deployment. Dens, Rooms, partner NFTs and special rewards continue to use the official Famous Foxes flow.
+- Gallery mission checks run for visible badges and skip powerup balance queries; those balances load when opening the mission controls.
+
+## Wallet reset — mobile
+
+- Added a discreet **Forgot your password/passcode?** link beneath Unlock, or **Can’t unlock?** for passkey wallets.
+- Reset does not require the forgotten app credential. A destructive confirmation explains that it removes all local wallets, saved keys, settings and history, and that recovery details are required to restore access.
+- Reset does not move on-chain funds. Without the recovery phrase, private key or original wallet passkey, access to funds may be permanently lost.
+- Secure keys are deleted before the wallet index. If secure deletion fails, reset reports an error and retains the index for retry instead of reporting success. Successful reset clears the session and returns to wallet setup.
+
+## Validation and availability
+
+- Bridge, approval, message-routing and fee-review checks passed, including regression coverage for USDC/native-token mismatches. Reset tests cover destructive confirmation, disabled controls and deletion failures.
+- Mobile and extension TypeScript checks passed. Android and iOS bundle exports passed for the mobile bridge and reset updates.
+- A read-only Solana → Ethereum USDC quote returned a Relay route through LI.FI. Stake discovery was also verified with read-only Helius queries. No bridge or reset of a real wallet was performed during these checks.
+- Native bundle exports are not signed APK/IPA releases or physical-device acceptance tests. Installed mobile apps require a new app build to receive these changes.
+
+---
+
 # Grape Wallet 0.5.312
 
 **Updated November 17, 2026.** This entry covers extension and mobile changes since 0.5.279. Earlier release notes are preserved below. Mobile source changes require a separate app build.

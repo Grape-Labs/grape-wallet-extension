@@ -235,6 +235,8 @@ export default defineConfig(({ mode }) => {
         '@grape/ethereum/': `${resolve(extensionRoot, '../../packages/ethereum/src')}/`,
         '@grape/monad': resolve(extensionRoot, '../../packages/monad/src/index.ts'),
         '@grape/monad/': `${resolve(extensionRoot, '../../packages/monad/src')}/`,
+        '@grape/solana/fox-missions': resolve(extensionRoot, '../../packages/solana/src/fox-missions.ts'),
+        '@grape/solana/fox-staking': resolve(extensionRoot, '../../packages/solana/src/fox-staking.ts'),
         '@grape/solana/privacy': resolve(extensionRoot, '../../packages/solana/src/privacy.ts'),
         '@grape/solana': resolve(extensionRoot, '../../packages/solana/src/index.ts'),
         '@grape/solana/': `${resolve(extensionRoot, '../../packages/solana/src')}/`,

@@ -148,11 +148,26 @@ export async function signLedgerSerializedTransactions(
   publicKey: string,
   derivationPath: string
 ): Promise<string[]> {
-  const signed: string[] = [];
-  for (const serialized of serializedTransactions) {
-    signed.push(await signLedgerSerializedTransaction(serialized, publicKey, derivationPath));
+  // Keep the HID connection open from permission through every signature.
+  const transport = await openLedgerTransport(true);
+  try {
+    const solana = new Solana(transport);
+    const address = normalizeLedgerAddress((await solana.getAddress(derivationPath, false)).address);
+    if (address !== publicKey) throw new RpcError('LEDGER_ACCOUNT_MISMATCH', 'The connected Ledger account does not match this wallet. Connect the correct device.');
+    const signed: string[] = [];
+    for (const serialized of serializedTransactions) {
+      const parsed = parseSerializedTransaction(serialized);
+      const message = parsed.kind === 'versioned' ? parsed.transaction.message.serialize() : parsed.transaction.serializeMessage();
+      const { signature } = await solana.signTransaction(derivationPath, Buffer.from(message));
+      parsed.transaction.addSignature(new PublicKey(publicKey), Buffer.from(signature));
+      signed.push(serializeSignedTransaction(parsed));
+    }
+    return signed;
+  } catch (error) {
+    throw normalizeLedgerError(error);
+  } finally {
+    await closeLedgerTransport(transport);
   }
-  return signed;
 }
 
 export async function signAndSendLedgerSerializedTransaction(
@@ -252,11 +267,11 @@ function ensureLedgerRuntimeGlobals() {
   }
 }
 
-async function openLedgerTransport(promptForPermission: boolean): Promise<TransportWebHID> {
+async function openLedgerTransport(promptForPermission: boolean) {
   ensureLedgerRuntimeGlobals();
 
   if (promptForPermission) {
-    return TransportWebHID.request();
+    return TransportWebHID.create();
   }
 
   const transport = await TransportWebHID.openConnected();
@@ -267,7 +282,7 @@ async function openLedgerTransport(promptForPermission: boolean): Promise<Transp
   return transport;
 }
 
-async function closeLedgerTransport(transport: TransportWebHID) {
+async function closeLedgerTransport(transport: Awaited<ReturnType<typeof openLedgerTransport>>) {
   await transport.close();
 }
 

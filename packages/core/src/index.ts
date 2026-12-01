@@ -24,3 +24,5 @@ export * from './approvalUx';
 export * from './privacyGuide';
 
 export * from './bridge-assets';
+
+export * from './fox-missions';

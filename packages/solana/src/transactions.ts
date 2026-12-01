@@ -14,7 +14,8 @@ import {
   StakeProgram,
   SystemInstruction,
   SystemProgram,
-  TransactionInstruction
+  TransactionInstruction,
+  VersionedTransaction
 } from '@solana/web3.js';
 
 import { parseSerializedTransaction } from './signing';
@@ -888,68 +889,41 @@ export async function inspectTransaction(serialized: string, connection: Connect
     }
   }
 
-  try {
-    const message = parsed.kind === 'versioned' ? parsed.transaction.message : parsed.transaction.compileMessage();
-    const fee = await connection.getFeeForMessage(message, 'processed');
-    summary.estimatedFeeLamports = fee.value ?? null;
-  } catch {
-    summary.estimatedFeeLamports = null;
-  }
+  const message = parsed.kind === 'versioned' ? parsed.transaction.message : parsed.transaction.compileMessage();
+  await Promise.all([
+    (async () => {
+      try {
+        summary.estimatedFeeLamports = (await connection.getFeeForMessage(message, 'processed')).value ?? null;
+      } catch {
+        summary.estimatedFeeLamports = null;
+      }
+    })(),
+    (async () => {
+      try {
+        const transaction = parsed.kind === 'versioned' ? parsed.transaction : new VersionedTransaction(message);
+        const response = await connection.simulateTransaction(transaction, { commitment: 'processed', innerInstructions: true, replaceRecentBlockhash: true, sigVerify: false });
+        const simulationBalanceChanges = summarizeSimulationInnerBalanceChanges(response.value.innerInstructions);
+        if (simulationBalanceChanges.length > 0) {
+          summary.balanceChanges = mergeBalanceChanges(summary.balanceChanges, simulationBalanceChanges);
+        }
+        summary.simulation = {
+          attempted: true,
+          ok: !response.value.err,
+          error: response.value.err ? formatSimulationError(response.value.err) : undefined,
+          unitsConsumed: response.value.unitsConsumed ?? null,
+          logs: response.value.logs?.slice(0, 12) ?? []
+        };
+      } catch (error) {
+        summary.simulation = {
+          attempted: true,
+          ok: false,
+          error: error instanceof Error ? error.message : 'Simulation could not be completed.',
+          logs: []
+        };
+        summary.warnings.push('Simulation could not be completed on the selected RPC.');
+      }
 
-  try {
-    const response =
-      parsed.kind === 'versioned'
-        ? await connection.simulateTransaction(parsed.transaction, {
-            commitment: 'processed',
-            innerInstructions: true,
-            replaceRecentBlockhash: true,
-            sigVerify: false
-          })
-        : await (
-            connection as Connection & {
-              simulateTransaction: (
-                transaction: typeof parsed.transaction,
-                config: {
-                  commitment: 'processed';
-                  innerInstructions: true;
-                  replaceRecentBlockhash: true;
-                  sigVerify: false;
-                }
-              ) => Promise<{
-                value: {
-                  err: unknown;
-                  logs?: string[];
-                  innerInstructions?: ParsedInnerInstruction[] | null;
-                  unitsConsumed?: number;
-                };
-              }>;
-            }
-          ).simulateTransaction(parsed.transaction, {
-            commitment: 'processed',
-            innerInstructions: true,
-            replaceRecentBlockhash: true,
-            sigVerify: false
-          });
-    const simulationBalanceChanges = summarizeSimulationInnerBalanceChanges(response.value.innerInstructions);
-    if (simulationBalanceChanges.length > 0) {
-      summary.balanceChanges = mergeBalanceChanges(summary.balanceChanges, simulationBalanceChanges);
-    }
-    summary.simulation = {
-      attempted: true,
-      ok: !response.value.err,
-      error: response.value.err ? formatSimulationError(response.value.err) : undefined,
-      unitsConsumed: response.value.unitsConsumed ?? null,
-      logs: response.value.logs?.slice(0, 12) ?? []
-    };
-  } catch (error) {
-    summary.simulation = {
-      attempted: true,
-      ok: false,
-      error: error instanceof Error ? error.message : 'Simulation could not be completed.',
-      logs: []
-    };
-    summary.warnings.push('Simulation could not be completed on the selected RPC.');
-  }
-
+    })()
+  ]);
   return summary;
 }

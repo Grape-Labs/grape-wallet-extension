@@ -1,3 +1,4 @@
+import bs58 from 'bs58';
 import { eraseLocalWalletData } from './walletReset';
 import { estimateUsdcBridgeFees } from './bridgeFees';
 import { bridgeToken, validateBridgeAssetQuote, type BridgeAsset, type BridgeAssetQuote } from '@grape/core';
@@ -2090,7 +2091,8 @@ async function signMobileSolanaTransaction(
   wallet: MobileWallet,
   transaction: import('@solana/web3.js').Transaction,
   connection: import('@solana/web3.js').Connection,
-  authorize: () => void = () => {}
+  authorize: () => void = () => {},
+  beforeBroadcast?: (transaction: import('@solana/web3.js').Transaction) => Promise<void>
 ): Promise<string> {
   authorize();
   if (wallet.source === 'ledger') {
@@ -2112,6 +2114,8 @@ async function signMobileSolanaTransaction(
     : resolveSolanaVaultSecret({ kind: 'private-key', secretKey: secret.secretKey });
   if (keypair.publicKey.toBase58() !== wallet.address) throw new Error('The signing key does not match the selected wallet.');
   transaction.partialSign(keypair);
+  authorize();
+  if (beforeBroadcast) await beforeBroadcast(transaction);
   authorize();
   return connection.sendRawTransaction(transaction.serialize());
 }
@@ -3551,4 +3555,16 @@ export async function withMobilePrivacySeed<T>(state: MobileWalletState, wallet:
     authorize();
     return await use(bytesToBase64(seed));
   } finally { seed.fill(0); signer.secretKey.fill(0); }
+}
+
+
+export async function submitMobileFoxAction(wallet: MobileWallet, prepared: import('./foxActions').PreparedMobileFox, authorize: () => void): Promise<string> {
+  if (wallet.chain !== 'solana' || wallet.source === 'ledger') throw new Error('Native Fox actions currently require a Solana software wallet.');
+  const { createMobileFoxService, mobileFoxPendingKey } = await import('./foxActions');
+  const { Connection } = loadSolanaWeb3Module();
+  const rpcUrl = getMobileSolanaRpcUrl('mainnet-beta');
+  return createMobileFoxService(rpcUrl).submit(wallet, prepared, authorize, transaction => signMobileSolanaTransaction(wallet, transaction, new Connection(rpcUrl, 'confirmed'), authorize, async signed => {
+    if (!signed.signature) throw new Error('Fox transaction signature is unavailable.');
+    await AsyncStorage.setItem(mobileFoxPendingKey(wallet.address, prepared.request.mint), JSON.stringify({ signature: bs58.encode(signed.signature), lastValidBlockHeight: prepared.lifetime.lastValidBlockHeight }));
+  }));
 }

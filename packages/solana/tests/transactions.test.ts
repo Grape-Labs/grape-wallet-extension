@@ -202,6 +202,20 @@ describe('transactions', () => {
     expect(summary.simulation?.logs).toHaveLength(1);
   });
 
+  it('starts simulation before a slow fee lookup and uses the versioned config overload for legacy transactions', async () => {
+    let finishFee!: (value: { value: number }) => void;
+    const connection = {
+      getFeeForMessage: vi.fn(() => new Promise<{ value: number }>(resolve => { finishFee = resolve; })),
+      simulateTransaction: vi.fn().mockResolvedValue({ value: { err: null, logs: [] } })
+    };
+    const inspection = inspectTransaction(createSerializedTransfer(), connection as never);
+    expect(connection.simulateTransaction).toHaveBeenCalledWith(expect.any(VersionedTransaction), expect.objectContaining({
+      replaceRecentBlockhash: true, sigVerify: false, innerInstructions: true
+    }));
+    finishFee({ value: 5000 });
+    expect((await inspection).simulation?.ok).toBe(true);
+  });
+
   it('resolves lookup-table accounts before calculating balance changes', async () => {
     const { feePayer, recipient, lookupTable, serialized } = createVersionedLookupTransfer();
     const connection = {

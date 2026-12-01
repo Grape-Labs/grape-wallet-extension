@@ -1,3 +1,4 @@
+import { signLedgerSerializedTransactions } from '../../../../../packages/solana/src/ledger';
 import { approvalAuthenticationMethod, approvalWarningCopy, UNAVAILABLE_BALANCE_PREVIEW } from '@grape/core';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
@@ -152,9 +153,10 @@ export function ApprovalView(props: {
   const biometricEnabled = biometricSupported && !!biometricUnlockConfig;
   const requiresPassword =
     approval.kind !== 'connect' &&
-    (selectedWallet?.signer.kind === 'ledger'
+    (approval.ledger || selectedWallet?.signer.kind === 'ledger'
       ? false
       : (approval.requiresPassword ?? (walletState ? !selectedWallet || !walletState.unlockedWalletIds.includes(selectedWallet.id) : true)));
+  const previewBlocked = approval.previewStatus === 'loading' || approval.previewStatus === 'failed';
   const authMethod = approvalAuthenticationMethod({ requiresReauth: requiresPassword, passkey: false, deviceAvailable: biometricEnabled, passwordFallback });
   const successCopy = useMemo(() => {
     switch (approval.kind) {
@@ -372,13 +374,25 @@ export function ApprovalView(props: {
   }, []);
 
   async function approveRequest(passwordOverride?: string) {
+    if (previewBlocked) return;
     try {
       setSubmitting(true);
       setError(null);
+      let signedTransactions: string[] | undefined;
+      const request = approval.request;
+      const ledgerPath = approval.ledger?.derivationPath ?? (selectedWallet?.signer.kind === 'ledger' ? selectedWallet.signer.derivationPath : undefined);
+      if (ledgerPath && approval.chain === 'solana' &&
+          (request.method === 'signTransaction' || request.method === 'signAllTransactions' || request.method === 'signAndSendTransaction' || request.method === 'sendTransaction')) {
+        signedTransactions = await signLedgerSerializedTransactions(
+          request.method === 'signAllTransactions' ? request.params.transactions : [request.params.transaction],
+          approval.publicKey!, ledgerPath
+        );
+      }
       const response = await sendRuntimeMessage<{ approved: boolean }>({
         type: 'approval_respond',
         approvalId,
         approved: true,
+        signedTransactions,
         password: passwordOverride ?? (requiresPassword ? password : undefined)
       });
       if (!response.approved) {
@@ -433,7 +447,7 @@ export function ApprovalView(props: {
           <div className="action-status-copy">
             <h2>{approval.kind === 'sign-and-send-transaction' ? 'Submitting transaction' : 'Processing approval'}</h2>
             <p className="muted">
-              Grape is finalizing this request. Keep this window open until it completes.
+              {selectedWallet?.signer.kind === 'ledger' ? 'Unlock your Ledger, open the Solana app, and review and approve the transaction on your device. Keep this window open.' : 'Grape is finalizing this request. Keep this window open until it completes.'}
             </p>
           </div>
         </div>
@@ -466,6 +480,7 @@ export function ApprovalView(props: {
 
   return (
     <>
+      {error ? <p className="danger-box" role="alert" tabIndex={-1} ref={node => { node?.focus(); }}>{error}</p> : null}
       <div className="inline approval-inline-header">
         <StatusPill tone="warning">{approval.kind}</StatusPill>
       </div>
@@ -481,7 +496,9 @@ export function ApprovalView(props: {
         </div>
       </Card>
 
-      {approval.transactionSummary ? (
+      {approval.previewStatus === 'loading' ? <p role="status">Preparing transaction preview… Checking fees and expected balance changes.</p> : null}
+      {approval.previewStatus === 'failed' ? <p className="error-text" role="alert">{approval.previewError ?? 'Preview unavailable. Reject this request and try again.'}</p> : null}
+      {approval.transactionSummary && approval.previewStatus !== 'loading' ? (
         <>
           <Card className="approval-summary-card">
             {walletImpactPreviewItems.length ? (
@@ -815,7 +832,6 @@ export function ApprovalView(props: {
           </Card>
         ) : null}
 
-        {error ? <p className="danger-box">{error}</p> : null}
 
         <div className="inline approval-action-row">
           <Button
@@ -846,7 +862,7 @@ export function ApprovalView(props: {
           </Button>
           <Button
             type="submit"
-            disabled={submitting || biometricUnlocking || (authMethod === 'password' && !password.trim())}
+            disabled={previewBlocked || submitting || biometricUnlocking || (authMethod === 'password' && !password.trim())}
           >
             {biometricUnlocking ? 'Verifying…' : 'Approve'}
           </Button>

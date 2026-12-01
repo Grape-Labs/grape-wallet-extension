@@ -386,6 +386,12 @@ importers:
       '@ledgerhq/hw-transport-webhid':
         specifier: ^6.31.0
         version: 6.31.0
+      '@metaplex-foundation/mpl-token-metadata':
+        specifier: 3.4.0
+        version: 3.4.0(@metaplex-foundation/umi@1.4.1)
+      '@noble/hashes':
+        specifier: ^2.0.1
+        version: 2.4.0
       '@scure/bip39':
         specifier: ^1.4.0
         version: 1.6.0

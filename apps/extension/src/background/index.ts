@@ -1,3 +1,4 @@
+import { loadApprovalPreview } from './approval-preview';
 import { dispatchBridgeMessage } from './bridge-messages';
 import { bridgeToken, validateBridgeAssetQuote, type BridgeAsset } from '../shared/lifi';
 import { pacedRpcFetch } from './rpc-fetch';
@@ -83,7 +84,9 @@ import {
   signAndSendTransaction,
   signMessageBytes,
   inspectTransaction,
+  summarizeTransaction,
   signSerializedTransaction,
+  verifyHardwareSignedTransaction,
   signSerializedTransactions,
   type TransactionSummary
 } from '@grape/solana';
@@ -268,6 +271,12 @@ import {
 const SOLANA_CONFIG_PROGRAM_ID = new PublicKey('Config1111111111111111111111111111111111111');
 
 const approvalsStorage = new ChromeStorageArea<Record<string, ApprovalRecord>>(chrome.storage.local, STORAGE_KEYS.approvals, {});
+let approvalWrites: Promise<void> = Promise.resolve();
+function mutateApprovalRecords(update: (records: Record<string, ApprovalRecord>) => void | Promise<void>) {
+  const write = approvalWrites.then(async () => { const records = await approvalsStorage.get(); await update(records); await approvalsStorage.set(records); });
+  approvalWrites = write.catch(() => undefined);
+  return write;
+}
 const deviceLinkStorage = new ChromeStorageArea<Record<string, DeviceLinkSessionRecord>>(
   chrome.storage.local,
   STORAGE_KEYS.deviceLinkSessions,
@@ -440,6 +449,9 @@ type GovernanceMembershipRecord = {
 };
 
 type PendingResolver = {
+  promise: Promise<unknown>;
+  settled: boolean;
+  executing?: boolean;
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
   debug?: (payload: ProviderDebugPayload) => void;
@@ -6403,33 +6415,22 @@ class WalletController {
     }
 
     const connection = this.createConnection(selectedNetwork, walletState);
-    const transactionSummary =
-      request.method === 'signTransaction' || request.method === 'signAndSendTransaction' || request.method === 'sendTransaction'
-        ? await enrichSolanaTransactionSummaryWithUsd(
-            await enrichSolanaTransactionSummaryWithWalletContext(
-              await inspectTransaction(request.params.transaction, connection),
-              connection,
-              selectedNetwork,
-              activeAccount.publicKey
-            )
-          )
-        : request.method === 'signAllTransactions'
-          ? {
-              ...(await enrichSolanaTransactionSummaryWithUsd(
-                await enrichSolanaTransactionSummaryWithWalletContext(
-                  await inspectTransaction(request.params.transactions[0], connection),
-                  connection,
-                  selectedNetwork,
-                  activeAccount.publicKey
-                )
-              )),
-              warnings: ['Only the first transaction in this batch was decoded and simulated.']
-            }
-          : undefined;
-
+    const serialized = request.method === 'signTransaction' || request.method === 'signAndSendTransaction' || request.method === 'sendTransaction' ? request.params.transaction : request.method === 'signAllTransactions' ? request.params.transactions[0] : undefined;
+    const transactionSummary = serialized ? summarizeTransaction(serialized) : undefined;
     const approval = await this.createApproval(request, requestChain, selectedNetwork, selectedWallet.id, activeAccount.publicKey, {
-      transactionSummary
+      transactionSummary, previewStatus: serialized ? 'loading' : undefined
     });
+    const result = this.awaitApproval(approval.id, debug);
+    if (serialized) {
+      void loadApprovalPreview({
+        inspect: () => inspectTransaction(serialized, connection),
+        enrich: summary => enrichSolanaTransactionSummaryWithWalletContext(summary, connection, selectedNetwork, activeAccount.publicKey),
+        price: summary => enrichSolanaTransactionSummaryWithUsd(summary)
+      }).then(async summary => {
+        if (request.method === 'signAllTransactions') summary.warnings = [...summary.warnings, 'Only the first transaction in this batch was decoded and simulated.'];
+        await this.updateApprovalPreview(approval.id, { transactionSummary: summary, previewStatus: 'ready' });
+      }).catch(async () => { await this.updateApprovalPreview(approval.id, { previewStatus: 'failed', previewError: 'The transaction preview could not finish. Reject this request and request a fresh transaction from the site.' }); }).catch(() => undefined);
+    }
     debug?.({
       phase: 'approval_created',
       requestId: request.id,
@@ -6439,7 +6440,14 @@ class WalletController {
       origin: request.origin.origin,
       network: selectedNetwork
     });
-    return this.awaitApproval(approval.id, debug);
+    return result;
+  }
+
+  private async updateApprovalPreview(id: string, changes: Pick<ApprovalRecord, 'transactionSummary' | 'previewStatus' | 'previewError'>) {
+    await mutateApprovalRecords(approvals => {
+      if (!approvals[id] || !this.pendingApprovals.has(id) || this.pendingApprovals.get(id)?.settled) return;
+      approvals[id] = { ...approvals[id], ...changes };
+    });
   }
 
   async getApproval(approvalId: string) {
@@ -6447,12 +6455,16 @@ class WalletController {
     return approvals[approvalId];
   }
 
-  async respondToApproval(approvalId: string, approved: boolean, password?: string) {
+  async respondToApproval(approvalId: string, approved: boolean, password?: string, signedTransactions?: string[]) {
     const approvals = await approvalsStorage.get();
     const approval = approvals[approvalId];
     if (!approval) {
       throw new RpcError('APPROVAL_NOT_FOUND', 'Approval request could not be found.');
     }
+    if (approved && approval.previewStatus && approval.previewStatus !== 'ready') throw new RpcError('PREVIEW_NOT_READY', 'Wait for the transaction preview, or reject and request a fresh transaction.');
+    const pending = this.pendingApprovals.get(approvalId);
+    if (!pending || pending.settled || pending.executing) throw new RpcError('APPROVAL_NOT_FOUND', 'This approval expired or is already being processed.');
+    pending.executing = true;
 
     try {
       if (!approved) {
@@ -6485,7 +6497,7 @@ class WalletController {
       if (session.locked && trimmedPassword) {
         await this.unlockWallet(trimmedPassword);
       }
-      const result = await this.executeApproval(approval, trimmedPassword);
+      const result = await this.executeApproval(approval, trimmedPassword, signedTransactions);
       this.emitPendingApprovalDebug(approvalId, {
         phase: 'approval_execute_success',
         requestId: approval.request.id,
@@ -6512,11 +6524,10 @@ class WalletController {
         code: normalized.code,
         message: normalized.message
       });
+      this.rejectPendingApproval(approvalId, error instanceof Error ? error : new Error(normalized.message));
       throw error;
     } finally {
-      const nextApprovals = { ...approvals };
-      delete nextApprovals[approvalId];
-      await approvalsStorage.set(nextApprovals);
+      await mutateApprovalRecords(records => { delete records[approvalId]; });
     }
   }
 
@@ -6526,13 +6537,11 @@ class WalletController {
     if (!approval) {
       return;
     }
-    const nextApprovals = { ...approvals };
-    delete nextApprovals[approvalId];
-    await approvalsStorage.set(nextApprovals);
     this.rejectPendingApproval(approvalId, new RpcError('APPROVAL_CLOSED', 'Approval window was closed.'));
+    await mutateApprovalRecords(records => { delete records[approvalId]; });
   }
 
-  private async executeApproval(approval: ApprovalRecord, password?: string) {
+  private async executeApproval(approval: ApprovalRecord, password?: string, signedTransactions?: string[]) {
     const walletState = await this.getWalletState();
     const approvalWallet =
       (approval.walletId ? walletState.wallets.find((wallet) => wallet.id === approval.walletId) : undefined) ??
@@ -6561,6 +6570,18 @@ class WalletController {
     }
 
     this.assertInteractiveWallet(approvalWallet);
+    if (approvalWallet.signer.kind === 'ledger' && approval.chain === 'solana') {
+      const request = approval.request;
+      if (request.method === 'signTransaction' || request.method === 'signAllTransactions' || request.method === 'signAndSendTransaction' || request.method === 'sendTransaction') {
+        const originals = request.method === 'signAllTransactions' ? request.params.transactions : [request.params.transaction];
+        if (!signedTransactions || signedTransactions.length !== originals.length) throw new RpcError('LEDGER_SIGNATURE_REQUIRED', 'Approve this transaction on your Ledger device.');
+        originals.forEach((original, index) => verifyHardwareSignedTransaction(original, signedTransactions[index], approvalAccount.publicKey));
+        if (request.method === 'signAllTransactions') return { transactions: signedTransactions };
+        if (request.method === 'signTransaction') return { transaction: signedTransactions[0] };
+        return { signature: await this.createConnection(approval.network, walletState).sendRawTransaction(base64ToBytes(signedTransactions[0])) };
+      }
+      throw new RpcError('LEDGER_UNSUPPORTED', 'Ledger message signing is not supported yet.');
+    }
     const secret = await this.getUnlockedSecret(approvalWallet.id, approvalWallet.vault, password);
     switch (approval.request.method) {
       case 'signMessage': {
@@ -6774,7 +6795,7 @@ class WalletController {
     network: 'mainnet-beta' | 'devnet',
     walletId: string,
     publicKey: string,
-    extras?: Pick<ApprovalRecord, 'requestedPermissions' | 'transactionSummary'>
+    extras?: Pick<ApprovalRecord, 'requestedPermissions' | 'transactionSummary' | 'previewStatus'>
   ) {
     const session = await this.getSessionState();
     const walletState = await this.getWalletState();
@@ -6802,6 +6823,10 @@ class WalletController {
       network,
       requestedPermissions: extras?.requestedPermissions,
       transactionSummary: extras?.transactionSummary,
+      previewStatus: extras?.previewStatus,
+      ledger: approvalWallet?.signer.kind === 'ledger' ? {
+        derivationPath: approvalWallet.accounts.find(account => account.publicKey === publicKey)?.derivationPath ?? approvalWallet.signer.derivationPath
+      } : undefined,
       requiresPassword:
         approvalWallet?.signer.kind === 'ledger'
           ? false
@@ -6811,46 +6836,53 @@ class WalletController {
       hostSurfaceId: getPreferredApprovalSurface()?.surfaceId
     };
 
-    const approvals = await approvalsStorage.get();
-    approvals[state.id] = approval;
-    await approvalsStorage.set(approvals);
+    this.registerPendingApproval(state.id);
+    try {
+      await mutateApprovalRecords(records => { records[state.id] = approval; });
 
-    if (!approval.hostSurfaceId) {
-      const createdWindow = await chrome.windows.create({
-        url: chrome.runtime.getURL(`approval.html?approvalId=${state.id}`),
-        type: 'popup',
-        focused: true,
-        width: 520,
-        height: 820
-      });
-      approval.windowId = createdWindow.id;
+      if (!approval.hostSurfaceId) {
+        const createdWindow = await chrome.windows.create({
+          url: chrome.runtime.getURL(`approval.html?approvalId=${state.id}`),
+          type: 'popup',
+          focused: true,
+          width: 520,
+          height: 820
+        });
+        approval.windowId = createdWindow.id;
+      }
+
+      await mutateApprovalRecords(records => { if (records[state.id]) records[state.id] = { ...records[state.id], windowId: approval.windowId }; });
+    } catch (error) {
+      this.rejectPendingApproval(state.id, error instanceof Error ? error : new Error('Could not open transaction approval.'));
+      this.pendingApprovals.delete(state.id);
+      await mutateApprovalRecords(records => { delete records[state.id]; }).catch(() => undefined);
+      throw error;
     }
-
-    approvals[state.id] = approval;
-    await approvalsStorage.set(approvals);
     return approval;
   }
 
-  private awaitApproval(approvalId: string, debug?: (payload: ProviderDebugPayload) => void): Promise<unknown> {
-    return new Promise((resolve, reject) => {
-      this.pendingApprovals.set(approvalId, { resolve, reject, debug });
-    });
+  private registerPendingApproval(id: string): PendingResolver {
+    const existing = this.pendingApprovals.get(id);
+    if (existing) return existing;
+    let resolve!: (value: unknown) => void, reject!: (reason: Error) => void;
+    const promise = new Promise<unknown>((yes, no) => { resolve = yes; reject = no; });
+    void promise.catch(() => undefined);
+    const entry: PendingResolver = { promise, resolve, reject, settled: false };
+    this.pendingApprovals.set(id, entry);
+    return entry;
   }
-
+  private awaitApproval(approvalId: string, debug?: (payload: ProviderDebugPayload) => void): Promise<unknown> {
+    const pending = this.registerPendingApproval(approvalId);
+    pending.debug = debug;
+    return pending.promise.finally(() => { this.pendingApprovals.delete(approvalId); });
+  }
   private resolvePendingApproval(approvalId: string, value: unknown) {
     const pending = this.pendingApprovals.get(approvalId);
-    if (pending) {
-      pending.resolve(value);
-      this.pendingApprovals.delete(approvalId);
-    }
+    if (pending && !pending.settled) { pending.settled = true; pending.resolve(value); }
   }
-
   private rejectPendingApproval(approvalId: string, error: Error) {
     const pending = this.pendingApprovals.get(approvalId);
-    if (pending) {
-      pending.reject(error);
-      this.pendingApprovals.delete(approvalId);
-    }
+    if (pending && !pending.settled) { pending.settled = true; pending.reject(error); }
   }
 
   private emitPendingApprovalDebug(approvalId: string, payload: ProviderDebugPayload) {
@@ -6986,49 +7018,21 @@ function getPreferredApprovalSurface(): ActiveWalletSurface | undefined {
 
 async function assignPendingApprovalsToPreferredSurface() {
   const preferred = getPreferredApprovalSurface();
-  if (!preferred) {
-    return;
-  }
-
-  const approvals = await approvalsStorage.get();
-  let changed = false;
-  for (const approval of Object.values(approvals)) {
-    if (!approval.hostSurfaceId) {
-      approval.hostSurfaceId = preferred.surfaceId;
-      changed = true;
-    }
-  }
-
-  if (changed) {
-    await approvalsStorage.set(approvals);
-  }
+  if (!preferred) return;
+  await mutateApprovalRecords(records => { for (const approval of Object.values(records)) if (!approval.hostSurfaceId) approval.hostSurfaceId = preferred.surfaceId; });
 }
-
 async function reassignApprovalsFromSurface(surfaceId: string) {
-  const approvals = await approvalsStorage.get();
   const preferred = getPreferredApprovalSurface();
-  let changed = false;
-
-  for (const approval of Object.values(approvals)) {
-    if (approval.hostSurfaceId === surfaceId) {
+  await mutateApprovalRecords(async records => {
+    for (const approval of Object.values(records)) {
+      if (approval.hostSurfaceId !== surfaceId) continue;
       approval.hostSurfaceId = preferred?.surfaceId;
-      changed = true;
       if (!preferred && !approval.windowId) {
-        const createdWindow = await chrome.windows.create({
-          url: chrome.runtime.getURL(`approval.html?approvalId=${approval.id}`),
-          type: 'popup',
-          focused: true,
-          width: 520,
-          height: 820
-        });
-        approval.windowId = createdWindow.id;
+        const window = await chrome.windows.create({ url: chrome.runtime.getURL(`approval.html?approvalId=${approval.id}`), type: 'popup', focused: true, width: 520, height: 820 });
+        approval.windowId = window.id;
       }
     }
-  }
-
-  if (changed) {
-    await approvalsStorage.set(approvals);
-  }
+  });
 }
 
 function toApprovalKind(request: ProviderRequest) {
@@ -8733,60 +8737,20 @@ async function fetchSolanaMintDisplayHints(
   return Object.fromEntries(entries);
 }
 
-async function fetchSolanaWalletTokenAccountContexts(
-  connection: Connection,
-  network: string,
-  ownerAddress: string
-): Promise<Map<string, SolanaTokenAccountContext>> {
-  const owner = tryParseSolanaPublicKey(ownerAddress);
-  if (!owner) {
-    return new Map();
+async function fetchSolanaWalletTokenAccountContexts(connection: Connection, _network: string, ownerAddress: string, addresses: string[]): Promise<Map<string, SolanaTokenAccountContext>> {
+  const keys = [...new Set(addresses)].map(tryParseSolanaPublicKey).filter((key): key is PublicKey => !!key);
+  const entries: [string, SolanaTokenAccountContext][] = [];
+  for (let offset = 0; offset < keys.length; offset += 100) {
+    const batch = keys.slice(offset, offset + 100);
+    const response = await connection.getMultipleParsedAccounts(batch, { commitment: 'confirmed' });
+    response.value.forEach((info, index) => {
+      if (!info || !(TOKEN_PROGRAM_IDS as readonly string[]).includes(info.owner.toBase58()) || !('parsed' in info.data)) return;
+      const parsed = info.data.parsed?.info;
+      if (parsed?.owner !== ownerAddress || !parsed.mint || !Number.isInteger(parsed.tokenAmount?.decimals)) return;
+      const accountAddress = batch[index].toBase58();
+      entries.push([accountAddress, { accountAddress, ownerAddress, mint: parsed.mint, decimals: parsed.tokenAmount.decimals, symbol: KNOWN_TOKEN_SYMBOLS[parsed.mint] }]);
+    });
   }
-
-  let shyftMetadata: Record<string, { name?: string; symbol?: string; logoUri?: string }> = {};
-  if (network === 'mainnet-beta' || network === 'devnet') {
-    try {
-      shyftMetadata = await fetchShyftWalletTokens(network, ownerAddress);
-    } catch {
-      shyftMetadata = {};
-    }
-  }
-
-  const tokenResponses = await Promise.all(
-    TOKEN_PROGRAM_IDS.map(async (programId) => {
-      try {
-        return await connection.getParsedTokenAccountsByOwner(owner, {
-          programId: new PublicKey(programId)
-        });
-      } catch {
-        return null;
-      }
-    })
-  );
-
-  const entries = tokenResponses.flatMap((response) =>
-    response?.value.map((accountInfo) => {
-      const parsed = accountInfo.account.data.parsed.info as {
-        mint: string;
-        tokenAmount: {
-          decimals: number;
-        };
-      };
-      const mint = parsed.mint;
-      return [
-        accountInfo.pubkey.toBase58(),
-        {
-          accountAddress: accountInfo.pubkey.toBase58(),
-          ownerAddress,
-          mint,
-          decimals: parsed.tokenAmount.decimals,
-          name: shyftMetadata[mint]?.name,
-          symbol: shyftMetadata[mint]?.symbol ?? KNOWN_TOKEN_SYMBOLS[mint]
-        } satisfies SolanaTokenAccountContext
-      ] as const;
-    }) ?? []
-  );
-
   return new Map(entries);
 }
 
@@ -8834,7 +8798,7 @@ async function enrichSolanaTransactionSummaryWithWalletContext(
   ownerAddress: string
 ): Promise<TransactionSummary> {
   const tokenAccountContexts = collectCreatedAssociatedTokenAccountContexts(summary, ownerAddress);
-  const existingTokenAccountContexts = await fetchSolanaWalletTokenAccountContexts(connection, network, ownerAddress);
+  const existingTokenAccountContexts = await fetchSolanaWalletTokenAccountContexts(connection, network, ownerAddress, summary.balanceChanges.map(change => change.account));
   for (const [accountAddress, context] of existingTokenAccountContexts.entries()) {
     tokenAccountContexts.set(accountAddress, context);
   }
@@ -9819,7 +9783,7 @@ chrome.runtime.onMessage.addListener((rawMessage: RuntimeMessage, _sender, sendR
           sendResponse(await controller.getApproval(message.approvalId));
           break;
         case 'approval_respond':
-          sendResponse(await controller.respondToApproval(message.approvalId, message.approved, message.password));
+          sendResponse(await controller.respondToApproval(message.approvalId, message.approved, message.password, message.signedTransactions));
           break;
         default:
           sendResponse(undefined);

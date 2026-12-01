@@ -891,6 +891,7 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('approval_respond'),
     approvalId: z.string(),
     approved: z.boolean(),
+    signedTransactions: z.array(z.string()).optional(),
     password: z.string().optional()
   })
 ]);

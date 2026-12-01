@@ -1,6 +1,6 @@
 import type { GrapeChain } from '@grape/core';
 
-export type MobileCollectible = { id: string; chain: GrapeChain; name: string; image?: string; description?: string; collection?: string; contract?: string; tokenId?: string };
+export type MobileCollectible = { id: string; chain: GrapeChain; name: string; image?: string; description?: string; collection?: string; collectionId?: string; contract?: string; tokenId?: string };
 export type CollectiblePage = { items: MobileCollectible[]; nextCursor?: string };
 async function requestCollectibleJson<T>(url: string, init: RequestInit = {}, service = 'NFT service'): Promise<T> {
   // NFT indexers may take longer than swap quotes to assemble a wallet page.
@@ -43,7 +43,7 @@ export function normalizeSolanaCollectible(asset: DasAsset, owner: string): Mobi
   if (!asset.id || asset.burnt || asset.ownership?.owner && asset.ownership.owner !== owner) return null;
   if (!['V1_NFT', 'V1_PRINT', 'V2_NFT', 'LEGACY_NFT', 'Legacy_NFT', 'ProgrammableNFT', 'MplCoreAsset'].includes(asset.interface ?? '') && !['NonFungible', 'NonFungibleEdition', 'ProgrammableNonFungible', 'ProgrammableNonFungibleEdition'].includes(asset.content?.metadata?.token_standard ?? '')) return null;
   const collection = asset.grouping?.find(item => item.group_key === 'collection');
-  return { id: asset.id, chain: 'solana', name: asset.content?.metadata?.name?.trim().slice(0, 200) || `${asset.id.slice(0, 4)}…${asset.id.slice(-4)}`, description: asset.content?.metadata?.description?.slice(0, 2000), collection: collection?.collection_metadata?.name?.slice(0, 200) || (collection?.group_value ? `Collection ${collection.group_value.slice(0, 4)}…${collection.group_value.slice(-4)}` : undefined), image: collectibleImage(asset.content?.links?.image || asset.content?.files?.find(file => file.mime?.startsWith('image/'))?.cdn_uri || asset.content?.files?.find(file => file.mime?.startsWith('image/'))?.uri) };
+  return { id: asset.id, chain: 'solana', name: asset.content?.metadata?.name?.trim().slice(0, 200) || `${asset.id.slice(0, 4)}…${asset.id.slice(-4)}`, description: asset.content?.metadata?.description?.slice(0, 2000), collectionId: collection?.group_value, collection: collection?.collection_metadata?.name?.slice(0, 200) || (collection?.group_value ? `Collection ${collection.group_value.slice(0, 4)}…${collection.group_value.slice(-4)}` : undefined), image: collectibleImage(asset.content?.links?.image || asset.content?.files?.find(file => file.mime?.startsWith('image/'))?.cdn_uri || asset.content?.files?.find(file => file.mime?.startsWith('image/'))?.uri) };
 }
 type ShyftNft = { mint?: string; owner?: string; name?: string; description?: string; image_uri?: string; cached_image_uri?: string; collection?: { name?: string; family?: string }; is_burnt?: boolean };
 async function loadShyftCollectibles(apiKey: string, owner: string, page: number): Promise<CollectiblePage> {

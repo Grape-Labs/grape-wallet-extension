@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { STORAGE_KEYS } from '@grape/core';
 import { PageShell } from '@grape/ui';
 
 import type { ApprovalRecord } from '../../shared/models';
@@ -17,10 +18,17 @@ function ApprovalPage() {
     if (!approvalId) {
       return;
     }
-    void sendRuntimeMessage<ApprovalRecord | undefined>({
-      type: 'approval_get',
-      approvalId
-    }).then((result) => setApproval(result ?? null));
+    let active = true, revision = 0;
+    const listener: Parameters<typeof chrome.storage.onChanged.addListener>[0] = (changes, area) => {
+      if (area !== 'local' || !changes[STORAGE_KEYS.approvals]) return;
+      revision++;
+      const records = changes[STORAGE_KEYS.approvals].newValue as Record<string, ApprovalRecord> | undefined;
+      if (active && records?.[approvalId]) setApproval(records[approvalId]);
+    };
+    chrome.storage.onChanged.addListener(listener);
+    const initialRevision = revision;
+    void sendRuntimeMessage<ApprovalRecord | undefined>({ type: 'approval_get', approvalId }).then(result => { if (active && revision === initialRevision) setApproval(result ?? null); });
+    return () => { active = false; chrome.storage.onChanged.removeListener(listener); };
   }, [approvalId]);
 
   if (!approvalId) {

@@ -29,6 +29,9 @@ export type ApprovalRecord = {
   publicKey?: string;
   walletId?: string;
   transactionSummary?: TransactionSummary;
+  ledger?: { derivationPath: string };
+  previewStatus?: 'loading' | 'ready' | 'failed';
+  previewError?: string;
   requiresPassword?: boolean;
   hostSurfaceId?: string;
 };

@@ -12,6 +12,7 @@ vi.mock('react-native', () => ({
 vi.mock('@expo/vector-icons', () => ({ Feather: () => null }));
 vi.mock('./config', () => ({ getMobileSolanaRpcUrl: () => 'https://rpc.example' }));
 const source = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock('./FoxNftActions', () => ({ FoxNftActions: () => createElement('div', null, 'Fox controls') }));
 vi.mock('./wallet', () => ({ loadWalletCollectibles: source.load }));
 import { NftsScreen } from './NftsScreen';
 import type { MobileWallet, MobileAsset } from './wallet';
