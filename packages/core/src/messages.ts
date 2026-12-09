@@ -751,6 +751,7 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
     amount: decimalAmountSchema,
     decimals: z.number().int().min(0).max(255),
     programId: z.string().min(32),
+    collectible: z.boolean().optional(),
     password: z.string().min(1).optional()
   }),
   z.object({

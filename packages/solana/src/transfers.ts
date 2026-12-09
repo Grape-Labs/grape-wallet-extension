@@ -2,6 +2,7 @@ import './runtime-polyfills';
 
 import { Buffer } from 'buffer';
 
+import { getMetadataAccountDataSerializer, getBurnV1InstructionDataSerializer, TokenStandard } from '@metaplex-foundation/mpl-token-metadata';
 import { RpcError } from '@grape/core';
 import {
   Connection,
@@ -9,6 +10,7 @@ import {
   PublicKey,
   SystemProgram,
   SYSVAR_RENT_PUBKEY,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
   Transaction,
   TransactionInstruction,
   VersionedTransaction
@@ -365,4 +367,46 @@ export async function buildCloseTokenAccountTransaction(
 export async function signAndSendTransaction(transaction: Transaction, keypair: Keypair, connection: Connection): Promise<string> {
   transaction.sign(keypair);
   return connection.sendRawTransaction(transaction.serialize());
+}
+
+/** Burn one owned NFT and reclaim every account the applicable protocol can close. */
+export async function buildBurnCollectibleTransaction(connection: Connection, owner: PublicKey, input: BurnSplTokenInput): Promise<Transaction> {
+  const program = new PublicKey(input.programId);
+  if (!TOKEN_PROGRAM_IDS.has(program.toBase58()) || input.decimals !== 0 || input.amount !== '1') {
+    throw new Error('NFT burning requires one indivisible SPL token.');
+  }
+  const mint = new PublicKey(input.mint), token = new PublicKey(input.accountAddress);
+  const metaProgram = new PublicKey('metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s');
+  const pda = (asset: PublicKey, ...seeds: Buffer[]) => PublicKey.findProgramAddressSync([Buffer.from('metadata'), metaProgram.toBuffer(), asset.toBuffer(), ...seeds], metaProgram)[0];
+  const metadataAddress = pda(mint);
+  const [tokenInfo, mintInfo, metadataInfo] = await Promise.all([
+    connection.getAccountInfo(token, 'confirmed'), connection.getAccountInfo(mint, 'confirmed'), connection.getAccountInfo(metadataAddress, 'confirmed')
+  ]);
+  if (!tokenInfo || !tokenInfo.owner.equals(program) || tokenInfo.data.length < 165 ||
+      !new PublicKey(tokenInfo.data.subarray(0, 32)).equals(mint) || !new PublicKey(tokenInfo.data.subarray(32, 64)).equals(owner) ||
+      tokenInfo.data.readBigUInt64LE(64) !== 1n || !mintInfo || !mintInfo.owner.equals(program) || mintInfo.data.length < 82 ||
+      mintInfo.data[44] !== 0 || mintInfo.data.readBigUInt64LE(36) !== 1n) throw new Error('This wallet must own the complete NFT balance. Refresh and try again.');
+  const { blockhash } = await connection.getLatestBlockhash('confirmed');
+  const transaction = new Transaction({ feePayer: owner, recentBlockhash: blockhash });
+  if (!metadataInfo) {
+    return transaction.add(createBurnCheckedInstruction(token, mint, owner, 1n, 0, program), createCloseAccountInstruction(token, owner, owner, program));
+  }
+  if (!metadataInfo.owner.equals(metaProgram) || !program.equals(TOKEN_PROGRAM_ID)) throw new Error('Unsupported NFT metadata or token program.');
+  const [metadata] = getMetadataAccountDataSerializer().deserialize(metadataInfo.data);
+  if (metadata.mint !== mint.toBase58()) throw new Error('NFT metadata mint mismatch.');
+  const standard = metadata.tokenStandard.__option === 'Some' ? metadata.tokenStandard.value : TokenStandard.NonFungible;
+  if (standard !== TokenStandard.NonFungible && standard !== TokenStandard.ProgrammableNonFungible) {
+    throw new Error('Burning this NFT standard (including printed editions) is not supported yet.');
+  }
+  const edition = pda(mint, Buffer.from('edition'));
+  const editionInfo = await connection.getAccountInfo(edition, 'confirmed');
+  if (!editionInfo || !editionInfo.owner.equals(metaProgram) || ![2, 6].includes(editionInfo.data[0])) throw new Error('A supported master edition is required to burn this NFT.');
+  const collection = metadata.collection.__option === 'Some' && metadata.collection.value.verified ? pda(new PublicKey(metadata.collection.value.key)) : null;
+  const record = standard === TokenStandard.ProgrammableNonFungible ? pda(mint, Buffer.from('token_record'), token.toBuffer()) : null;
+  const key = (pubkey: PublicKey | null, isWritable = true, isSigner = false) => ({ pubkey: pubkey ?? metaProgram, isWritable: pubkey ? isWritable : false, isSigner });
+  // Optional account slots must use the metadata program as their sentinel.
+  return transaction.add(new TransactionInstruction({ programId: metaProgram,
+    keys: [key(owner, true, true), key(collection), key(metadataAddress), key(edition), key(mint), key(token), key(null), key(null), key(null), key(null), key(record), key(SystemProgram.programId, false), key(SYSVAR_INSTRUCTIONS_PUBKEY, false), key(program, false)],
+    data: Buffer.from(getBurnV1InstructionDataSerializer().serialize({ amount: 1n }))
+  }));
 }

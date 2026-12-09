@@ -52,3 +52,7 @@
   .nft-address-row button, .nft-address-row a { width: 44px; height: 44px; }
 }
 .nft-address-row button, .nft-address-row a { min-width: 44px; min-height: 44px; }
+
+.nft-burn-review { margin-top: 16px; padding: 16px; border: 1px solid #a34a35; border-radius: 16px; }
+.nft-burn-review label { display: grid; gap: 8px; margin: 12px 0; }
+.nft-burn-review input { padding: 10px; color: inherit; background: transparent; border: 1px solid #795449; border-radius: 8px; }

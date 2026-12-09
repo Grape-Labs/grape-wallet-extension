@@ -42,7 +42,9 @@ export async function fetchNftMarketData(mint: string, forceRefresh = false): Pr
     // Resolve the indexed collection by mint, never by an NFT's unverified symbol.
     if (typeof token.collection !== 'string' || !token.collection) return;
     const stats = record(await getJson(`/collections/${encodeURIComponent(token.collection)}/stats`));
-    const floorLamports = positiveNumber(stats.floorPrice);
+    // A reported zero is distinct from an absent or malformed price.
+    const rawFloor = stats.floorPrice;
+    const floorLamports = (typeof rawFloor === 'number' || typeof rawFloor === 'string') && String(rawFloor).trim() !== '' && Number.isFinite(Number(rawFloor)) && Number(rawFloor) >= 0 ? Number(rawFloor) : null;
     result.floorPriceSol = floorLamports === null ? null : floorLamports / 1e9;
     result.collectionName = typeof token.collectionName === 'string' ? token.collectionName : token.collection;
   };

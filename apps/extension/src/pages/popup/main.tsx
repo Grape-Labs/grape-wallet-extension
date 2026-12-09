@@ -7558,6 +7558,12 @@ function PopupPage() {
       item={selectedCollectible} details={assetDetails} metadata={assetJsonMetadata} loading={assetJsonLoading}
       network={wallet.selectedNetwork} onBack={() => setView('home')}
       onSend={() => openSendForCollectible(selectedCollectible)}
+      unlocked={canUseUnlockedSigner || state?.activeWallet?.signerKind === 'ledger'}
+      onBurn={async password => {
+        await sendRuntimeMessage<TokenActionResponse>({ type: 'wallet_burn_token', mint: assetDetails.mint, accountAddress: assetDetails.accountAddress, amount: '1', decimals: 0, programId: assetDetails.programId, collectible: true, password });
+        setView('home');
+        await refresh();
+      }}
       canSend={!isWatchOnlyWallet && !!selectedCollectible.accountAddress && !!selectedCollectible.programId}
       explorer={address => buildExplorerUrl(address, explorerNetwork)}
       marketplace={<details className="tensor-marketplace-disclosure"><summary>Sell or manage on Tensor<ChevronDown size={16} /></summary><TensorMarketplace key={activePublicKey + selectedCollectible.mint} owner={activePublicKey ?? ''} unlocked={canUseUnlockedSigner || state?.activeWallet?.signerKind === 'ledger'} onChanged={() => void refresh()} mint={selectedCollectible.mint} network={wallet.selectedNetwork} watchOnly={isWatchOnlyWallet} /></details>}

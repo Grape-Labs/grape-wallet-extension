@@ -31,6 +31,12 @@ describe('NFT market data', () => {
     expect(data.collectionName).toBe('Actual collection');
     expect(data.warnings).toEqual([]);
   });
+  it.each([0, '0', null, undefined, '', 'bad', -1])('distinguishes a reported zero floor from invalid data: %s', async floorPrice => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () =>
+      url.includes('/activities?') ? [] : url.includes('/stats') ? { floorPrice } : { collection: 'collection' }
+    })));
+    expect((await fetchNftMarketData(mint, true)).floorPriceSol).toBe(floorPrice === 0 || floorPrice === '0' ? 0 : null);
+  });
   it('finds older sales beyond a page of recent relistings', async () => {
     const fetch = vi.fn(async (url: string) => ({ ok: true, json: async () =>
       url.includes('offset=0') ? Array.from({ length: 100 }, () => ({ ...sale, type: 'list' }))

@@ -63,6 +63,7 @@ import {
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   buildBurnSplTokenTransaction,
+  buildBurnCollectibleTransaction,
   buildCloseTokenAccountTransaction,
   buildSolTransferTransaction,
   buildSplTokenTransferTransaction,
@@ -5136,6 +5137,7 @@ class WalletController {
     amount: string;
     decimals: number;
     programId: string;
+    collectible?: boolean;
     password?: string;
   }) {
     const { walletState, selectedWallet } = await this.ensureReadyWallet();
@@ -5148,8 +5150,16 @@ class WalletController {
     const secret = await this.getUnlockedSecret(selectedWallet.id, selectedWallet.vault, input.password);
     const connection = this.createConnection(walletState.selectedNetwork, walletState);
     const owner = new PublicKey(activeAccount.publicKey);
-    const transaction = await buildBurnSplTokenTransaction(connection, owner, input);
+    const transaction = await (input.collectible ? buildBurnCollectibleTransaction : buildBurnSplTokenTransaction)(connection, owner, input);
+    if (input.collectible) {
+      const simulation = await connection.simulateTransaction(transaction);
+      if (simulation.value.err) throw new RpcError('NFT_BURN_UNAVAILABLE', 'This collectible cannot be burned in its current state. Release any locks or delegates and try again.');
+    }
     const signature = await this.submitTransactionForWallet(selectedWallet, activeAccount.publicKey, secret, connection, transaction);
+    if (input.collectible) {
+      const confirmation = await connection.confirmTransaction(signature, 'confirmed');
+      if (confirmation.value.err) throw new RpcError('NFT_BURN_FAILED', `NFT burn failed: ${signature}`);
+    }
     await this.invalidateAssetCache(this.getAssetCacheKey(selectedWallet.id, walletState.selectedNetwork, activeAccount.publicKey));
 
     return {
@@ -9627,6 +9637,7 @@ chrome.runtime.onMessage.addListener((rawMessage: RuntimeMessage, _sender, sendR
               amount: message.amount,
               decimals: message.decimals,
               programId: message.programId,
+              collectible: message.collectible,
               password: message.password
             })
           );
