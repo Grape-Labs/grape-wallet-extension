@@ -1,7 +1,6 @@
 import { providerResponseSchema, type ProviderRequest } from '@grape/core';
 import { initializeMonadProvider, GrapeMonadProvider } from '@grape/monad';
 import { GrapeInpageProvider, initializeWalletStandard } from '@grape/solana';
-import { initializeSuiWalletStandard, type SuiWalletStandardWallet } from '@grape/sui';
 
 const FROM_INPAGE = 'grape:inpage';
 const FROM_CONTENT = 'grape:content';
@@ -32,7 +31,6 @@ declare global {
     grapeMonad?: GrapeMonadProvider;
     grapeEthereum?: GrapeMonadProvider;
     ethereum?: GrapeMonadProvider;
-    grapeSui?: SuiWalletStandardWallet;
     grapeZcash?: GrapeZcashProvider;
     grapewallet?: { isGrapeWallet: true; version: string; zcash: GrapeZcashProvider };
     zcash?: GrapeZcashProvider;
@@ -208,11 +206,6 @@ if (!window[GRAPE_INPAGE_INIT_FLAG]) {
 
     initializeWalletStandard(provider);
     initializeMonadProvider(monadProvider);
-    initializeSuiWalletStandard(transport, {
-      origin: window.location.origin,
-      href: window.location.href,
-      title: document.title
-    });
     window.grapeZcash = zcashProvider;
     window.grapewallet = { isGrapeWallet: true, version: '1.0.0', zcash: zcashProvider };
     if (!window.zcash) window.zcash = zcashProvider;

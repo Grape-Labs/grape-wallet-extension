@@ -163,6 +163,7 @@ export type WalletState = {
   setup: WalletSetupState;
   wallets: WalletProfile[];
   sharedBiometricUnlock?: BiometricUnlockConfig;
+  showLegacySui?: boolean;
   selectedChain: GrapeChain;
   selectedWalletIds: Partial<Record<GrapeChain, string>>;
   communityTrackingDefaultsApplied?: boolean;
@@ -524,6 +525,7 @@ export function migrateWalletState(input: WalletState | LegacyWalletState | unde
       wallets: normalizedWallets,
       sharedBiometricUnlock:
         input.sharedBiometricUnlock ?? normalizedWallets.find((wallet) => !!wallet.biometricUnlock)?.biometricUnlock,
+      showLegacySui: input.showLegacySui || undefined,
       selectedChain,
       selectedWalletIds,
       communityTrackingDefaultsApplied: true,

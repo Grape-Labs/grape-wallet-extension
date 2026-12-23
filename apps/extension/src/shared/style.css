@@ -12401,3 +12401,32 @@ a.discover-provider-link:focus-visible {
 /* Preserve complete brand marks, including non-square favicon artwork. */
 body:is([data-surface='popup'], [data-surface='panel'], [data-page='wallet']) .discover-app-icon img { object-fit: contain; }
 body:is([data-surface='popup'], [data-surface='panel'], [data-page='wallet']) .discover-app-icon img[src$='dapp-logos/zechub.wiki.png'] { background: #f4f4f5; }
+
+.backup-confirmation {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 14px;
+  border: 2px solid var(--theme-accent);
+  border-radius: 14px;
+  background: var(--theme-accent-soft);
+  color: var(--theme-text);
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.backup-confirmation input[type="checkbox"] {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--theme-accent);
+  cursor: pointer;
+}
+
+.backup-confirmation:focus-within {
+  outline: 2px solid var(--theme-text);
+  outline-offset: 3px;
+}

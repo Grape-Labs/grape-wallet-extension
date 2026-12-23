@@ -1,3 +1,4 @@
+import { applySuiVisibility } from '../shared/sui-sunset';
 import { loadApprovalPreview } from './approval-preview';
 import { dispatchBridgeMessage } from './bridge-messages';
 import { bridgeToken, validateBridgeAssetQuote, type BridgeAsset } from '../shared/lifi';
@@ -1776,7 +1777,7 @@ class WalletController {
 
   async getWalletState() {
     const raw = await walletStateStorage.get();
-    const migrated = migrateWalletState(raw);
+    const migrated = applySuiVisibility(migrateWalletState(raw));
     if (JSON.stringify(raw) !== JSON.stringify(migrated)) {
       await walletStateStorage.set(migrated);
     }
@@ -1867,6 +1868,7 @@ class WalletController {
         : 'created'
   ) {
     const current = await this.getWalletState();
+    if (chain === 'sui') throw new RpcError('UNSUPPORTED_CHAIN', 'New SUI wallets are no longer supported.');
     let verifiedPublicKey = publicKey.trim();
     let verifiedZcashRawPublicKey: string | undefined;
     if (chain === 'zcash') {
@@ -1908,21 +1910,10 @@ class WalletController {
           : secret.kind === 'mnemonic'
             ? chain === 'solana'
               ? `m/44'/501'/0'/0'`
-              : chain === 'sui'
-                ? `m/44'/784'/0'/0'/0'`
-                : chain === 'zcash'
-                  ? `m/44'/133'/0'/0/0`
+              : chain === 'zcash'
+                ? `m/44'/133'/0'/0/0`
                 : `m/44'/60'/0'/0/0`
             : 'imported-private-key';
-
-    const rawPublicKey = verifiedZcashRawPublicKey ?? (
-      chain === 'sui' && signer.kind !== 'watch-only'
-        ? secret.kind === 'mnemonic'
-          ? arrayBufferToBase64(deriveSuiAccount0(secret.mnemonic).keypair.getPublicKey().toRawBytes())
-          : secret.kind === 'private-key'
-            ? arrayBufferToBase64(importSuiPrivateKey(secret.secretKey).keypair.getPublicKey().toRawBytes())
-            : undefined
-        : undefined);
 
     const profile = await this.buildWalletProfile({
       name: `Wallet ${nextWalletNumber}`,
@@ -1930,7 +1921,7 @@ class WalletController {
       secret,
       password,
       publicKey: verifiedPublicKey,
-      rawPublicKey,
+      rawPublicKey: verifiedZcashRawPublicKey,
       signer,
       source,
       derivationPath
@@ -1940,16 +1931,7 @@ class WalletController {
       setup: 'ready' as const,
       wallets: [...current.wallets, profile],
       selectedChain: chain,
-      selectedNetwork:
-        chain === 'solana'
-          ? current.chainState.solana.selectedNetwork
-          : chain === 'sui'
-            ? current.chainState.sui.selectedNetwork
-            : chain === 'monad'
-              ? current.chainState.monad.selectedNetwork
-              : chain === 'ethereum'
-                ? current.chainState.ethereum.selectedNetwork
-                : current.chainState.zcash.selectedNetwork,
+      selectedNetwork: current.chainState[chain].selectedNetwork,
       selectedWalletIds: {
         ...current.selectedWalletIds,
         [chain]: profile.id
@@ -1991,13 +1973,12 @@ class WalletController {
     }
 
     const solanaAccount = deriveSolanaAccount0(mnemonic);
-    const suiAccount = deriveSuiAccount0(mnemonic);
     const monadAccount = deriveMonadAccount0(mnemonic);
     const ethereumAccount = deriveEthereumAccount0(mnemonic);
     const zcashAccount = deriveZcashAccount(mnemonic);
     const signer: import('@grape/core').WalletSigner = { kind: 'software' };
 
-    const [solanaProfile, suiProfile, monadProfile, ethereumProfile, zcashProfile] = await Promise.all([
+    const [solanaProfile, monadProfile, ethereumProfile, zcashProfile] = await Promise.all([
       this.buildWalletProfile({
         name: `Wallet ${nextWalletNumber}`,
         chain: 'solana',
@@ -2007,18 +1988,6 @@ class WalletController {
         signer,
         source,
         derivationPath: solanaAccount.derivationPath,
-        biometricUnlock
-      }),
-      this.buildWalletProfile({
-        name: `Wallet ${nextWalletNumber}`,
-        chain: 'sui',
-        secret: { kind: 'mnemonic', mnemonic },
-        password,
-        publicKey: suiAccount.address,
-        rawPublicKey: arrayBufferToBase64(suiAccount.keypair.getPublicKey().toRawBytes()),
-        signer,
-        source,
-        derivationPath: suiAccount.derivationPath,
         biometricUnlock
       }),
       this.buildWalletProfile({
@@ -2070,13 +2039,12 @@ class WalletController {
     const nextState = {
       ...current,
       setup: 'ready' as const,
-      wallets: [...current.wallets, solanaProfile, suiProfile, monadProfile, ethereumProfile, zcashProfile],
+      wallets: [...current.wallets, solanaProfile, monadProfile, ethereumProfile, zcashProfile],
       sharedBiometricUnlock: biometricUnlock ?? current.sharedBiometricUnlock,
       selectedChain: current.setup === 'ready' ? current.selectedChain : ('solana' as const),
       selectedWalletIds: {
         ...current.selectedWalletIds,
         solana: solanaProfile.id,
-        sui: suiProfile.id,
         monad: monadProfile.id,
         ethereum: ethereumProfile.id,
         zcash: zcashProfile.id
@@ -2086,10 +2054,6 @@ class WalletController {
 
     await walletStateStorage.set(nextState);
     this.unlockedSecrets[solanaProfile.id] = {
-      secret: { kind: 'mnemonic', mnemonic },
-      unlockedAt: Date.now()
-    };
-    this.unlockedSecrets[suiProfile.id] = {
       secret: { kind: 'mnemonic', mnemonic },
       unlockedAt: Date.now()
     };
@@ -2629,6 +2593,12 @@ class WalletController {
       },
       selectedWalletId: walletId
     });
+    return this.getStateResponse();
+  }
+
+  async setLegacySuiVisibility(visible: boolean) {
+    const wallet = await this.getWalletState();
+    await walletStateStorage.set(applySuiVisibility({ ...wallet, showLegacySui: visible }));
     return this.getStateResponse();
   }
 
@@ -4245,6 +4215,9 @@ class WalletController {
       throw new RpcError('DEVICE_LINK_INVALID', 'Restore payload is invalid or expired.');
     }
 
+    if (payload.wallet.chain === 'sui') {
+      throw new RpcError('UNSUPPORTED_CHAIN', 'SUI support is ending. Keep your original device until you have moved your assets.');
+    }
     if (payload.wallet.secret.kind === 'mnemonic') {
       await this.createMnemonicWalletSet(
         payload.wallet.secret.mnemonic,
@@ -9448,6 +9421,9 @@ chrome.runtime.onMessage.addListener((rawMessage: RuntimeMessage, _sender, sendR
           break;
         case 'wallet_set_network':
           sendResponse(await controller.setNetwork(message.network));
+          break;
+        case 'wallet_set_legacy_sui_visibility':
+          sendResponse(await controller.setLegacySuiVisibility(message.visible));
           break;
         case 'wallet_set_chain':
           sendResponse(await controller.setChain(message.chain));

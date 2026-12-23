@@ -5,12 +5,14 @@ import { parseDeviceLinkPayloadText } from '@grape/core';
 import { Button, Card, Input, MnemonicGrid, PageShell, TextArea } from '@grape/ui';
 import { importEthereumPrivateKey, validateEthereumAddress, validateEthereumPrivateKey } from '@grape/ethereum';
 import { importMonadPrivateKey, validateMonadAddress, validateMonadPrivateKey } from '@grape/monad';
-import { importSuiPrivateKey, validateSuiAddress, validateSuiPrivateKey } from '@grape/sui';
 import { importZcashPrivateKey, isValidZcashTransparentAddress } from '@grape/zcash';
 import { ChainLogoBadge } from '../../shared/chains';
 import {
   createDeterministicPasskeyWalletSetup,
   isDeterministicPasskeyWalletSupported,
+  isBiometricUnlockSupported,
+  resolveBiometricUnlockConfig,
+  unlockWithBiometric,
 } from '../../shared/biometric';
 import {
   deriveSolanaAccount0,
@@ -28,7 +30,6 @@ import { getRpcEndpoint } from '../../shared/rpc';
 import { authorizeLedgerTransport, requestLedgerAccounts } from '../../../../../packages/solana/src/ledger';
 import { authorizeEthereumLedgerTransport, requestEthereumLedgerAccounts } from '../../../../../packages/ethereum/src/ledger';
 import { authorizeMonadLedgerTransport, requestMonadLedgerAccounts } from '../../../../../packages/monad/src/ledger';
-import { authorizeSuiLedgerTransport, requestSuiLedgerAccounts } from '../../../../../packages/sui/src/ledger';
 
 type OnboardingViewProps = {
   compact?: boolean;
@@ -40,8 +41,8 @@ type EasySetupMethod = 'passkey' | 'approval' | 'restore' | 'import';
 type EasyRecoveryMode = 'passkey-only' | 'passkey-phrase' | 'trusted-recovery';
 type SetupMode = 'create' | 'import';
 type ImportMethod = 'mnemonic' | 'private-key' | 'watch-only' | 'ledger';
-type ImportChain = 'solana' | 'sui' | 'monad' | 'ethereum' | 'zcash';
-type LedgerImportChain = 'solana' | 'sui' | 'monad' | 'ethereum';
+type ImportChain = 'solana' | 'monad' | 'ethereum' | 'zcash';
+type LedgerImportChain = 'solana' | 'monad' | 'ethereum';
 type SetupStep = 1 | 2 | 3;
 type LedgerCandidate = {
   index: number;
@@ -55,7 +56,6 @@ const LEDGER_ACCOUNT_SCAN_BATCH_SIZE = 16;
 const PASSKEY_WALLET_SETUP_ENABLED = false;
 const IMPORT_CHAIN_OPTIONS = [
   { id: 'solana', label: 'Solana', shortLabel: 'SOL' },
-  { id: 'sui', label: 'Sui', shortLabel: 'SUI' },
   { id: 'monad', label: 'Monad', shortLabel: 'MON' },
   { id: 'ethereum', label: 'Ethereum', shortLabel: 'ETH' },
   { id: 'zcash', label: 'Zcash', shortLabel: 'ZEC' }
@@ -87,8 +87,6 @@ function validateImportedPrivateKey(chain: ImportChain, value: string) {
   switch (chain) {
     case 'solana':
       return validateSolanaPrivateKey(value);
-    case 'sui':
-      return validateSuiPrivateKey(value);
     case 'monad':
       return validateMonadPrivateKey(value);
     case 'ethereum':
@@ -107,8 +105,6 @@ function importPrivateKeyForChain(chain: ImportChain, value: string) {
   switch (chain) {
     case 'solana':
       return importSolanaPrivateKey(value).publicKey;
-    case 'sui':
-      return importSuiPrivateKey(value).address;
     case 'monad':
       return importMonadPrivateKey(value).address;
     case 'ethereum':
@@ -122,8 +118,6 @@ function validateWatchOnlyAddress(chain: ImportChain, value: string) {
   switch (chain) {
     case 'solana':
       return validatePublicKey(value);
-    case 'sui':
-      return validateSuiAddress(value.trim());
     case 'monad':
       return validateMonadAddress(value.trim());
     case 'ethereum':
@@ -137,8 +131,6 @@ function getChainLabel(chain: ImportChain) {
   switch (chain) {
     case 'solana':
       return 'Solana';
-    case 'sui':
-      return 'Sui';
     case 'monad':
       return 'Monad';
     case 'ethereum':
@@ -227,6 +219,8 @@ export function OnboardingView(props: OnboardingViewProps) {
   const [privateKeyChain, setPrivateKeyChain] = useState<ImportChain>('solana');
   const [watchOnlyChain, setWatchOnlyChain] = useState<ImportChain>('solana');
   const [confirmBackup, setConfirmBackup] = useState(false);
+  const [unlockConfig, setUnlockConfig] = useState<ReturnType<typeof resolveBiometricUnlockConfig>>();
+  const [usePassword, setUsePassword] = useState(false);
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [restorePayload, setRestorePayload] = useState('');
@@ -287,7 +281,12 @@ export function OnboardingView(props: OnboardingViewProps) {
         const state = await sendRuntimeMessage<WalletStateResponse>({ type: 'wallet_get_state' });
         setNetwork(state.wallet.selectedNetwork);
         setExistingWalletCount(state.wallet.wallets.length);
-        setHasPasswordProtectedWallet(state.wallet.wallets.some((wallet) => !!wallet.vault));
+        const protectedWallet = state.wallet.wallets.find((wallet) => !!wallet.vault);
+        setHasPasswordProtectedWallet(!!protectedWallet);
+        const config = resolveBiometricUnlockConfig(state.wallet, protectedWallet);
+        if (protectedWallet && config && await isBiometricUnlockSupported()) {
+          setUnlockConfig(config);
+        }
       } catch {
         setNetwork('mainnet-beta');
         setExistingWalletCount(0);
@@ -492,9 +491,12 @@ export function OnboardingView(props: OnboardingViewProps) {
   const requiresPassword =
     isEasyRestorePath ||
     (!isEasyPasskeyPath && (mode === 'create' || importMethod === 'mnemonic' || importMethod === 'private-key' || importMethod === 'ledger'));
-  const needsPasswordConfirmation = requiresPassword && !isAppendFlow;
+  const existingPassword = isAppendFlow && hasPasswordProtectedWallet;
+  const biometricConfig = requiresPassword && existingPassword && !isEasyRestorePath ? unlockConfig : undefined;
+  const useBiometrics = !!biometricConfig && !usePassword;
+  const needsPasswordConfirmation = requiresPassword && !existingPassword;
   const isPasswordStepValid =
-    !requiresPassword || (!submitting && password.length >= 8 && (!needsPasswordConfirmation || password === passwordConfirm));
+    !requiresPassword || useBiometrics || (password.length >= 8 && (!needsPasswordConfirmation || password === passwordConfirm));
   const isFinalStepValid = isEasyPasskeyPath
     ? biometricSupported &&
       !needsExistingWalletPasswordForPasskey &&
@@ -545,9 +547,6 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
           case 'solana':
             await authorizeLedgerTransport();
             break;
-          case 'sui':
-            await authorizeSuiLedgerTransport();
-            break;
           case 'ethereum':
             await authorizeEthereumLedgerTransport();
             break;
@@ -594,7 +593,7 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
         throw new Error('Confirm that you backed up the recovery phrase.');
       }
 
-      if (requiresPassword && password.length < 8) {
+      if (requiresPassword && !useBiometrics && password.length < 8) {
         throw new Error('Password must be at least 8 characters.');
       }
 
@@ -612,7 +611,9 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
         throw new Error('Paste a valid restore payload from your existing Grape device.');
       }
 
-      const setupPassword = isEasyPasskeyPath ? generateSetupPassword() : password;
+      const setupPassword = useBiometrics && biometricConfig
+        ? await unlockWithBiometric(biometricConfig)
+        : isEasyPasskeyPath ? generateSetupPassword() : password;
       const pendingPasskeySetup = isEasyPasskeyPath ? await createDeterministicPasskeyWalletSetup() : null;
       const walletMnemonic = pendingPasskeySetup ? entropyToWalletMnemonic(pendingPasskeySetup.mnemonicEntropy) : mnemonic;
       const walletPassword = pendingPasskeySetup ? pendingPasskeySetup.vaultPassword : setupPassword;
@@ -661,7 +662,7 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
             type: 'wallet_import_private_key',
             chain: privateKeyChain,
             privateKey: importPrivateKey.trim(),
-            password: isEasyPasskeyPath && needsExistingWalletPasswordForPasskey ? password : setupPassword,
+            password: setupPassword,
             publicKey: importedPublicKey
           });
           importedChain = privateKeyChain;
@@ -684,14 +685,14 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
               type: 'wallet_import_ledger',
               chain: ledgerChain,
               derivationPath: ledgerSelectedAccounts[0].derivationPath,
-              password: isEasyPasskeyPath && needsExistingWalletPasswordForPasskey ? password : setupPassword,
+              password: setupPassword,
               publicKey: ledgerSelectedAccounts[0].publicKey
             });
           } else {
             importedState = await sendRuntimeMessage<WalletStateResponse>({
               type: 'wallet_import_ledger_batch',
               chain: ledgerChain,
-              password: isEasyPasskeyPath && needsExistingWalletPasswordForPasskey ? password : setupPassword,
+              password: setupPassword,
               accounts: ledgerSelectedAccounts
             });
           }
@@ -919,8 +920,11 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
               </label>
               <p className="warning-box">This phrase is shown once. Save it somewhere offline before you continue.</p>
               <MnemonicGrid words={generatedMnemonic.split(' ')} />
-              <label className="inline checkbox-row">
-                <input type="checkbox" checked={confirmBackup} onChange={(event) => setConfirmBackup(event.target.checked)} />
+              <label className="backup-confirmation">
+                <input type="checkbox" checked={confirmBackup} onChange={(event) => {
+                  setConfirmBackup(event.target.checked);
+                  setError(null);
+                }} />
                 <span>I saved this recovery phrase.</span>
               </label>
               <Button
@@ -961,7 +965,7 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                   }}
                 >
                   <strong>Private key</strong>
-                  <span className="muted">Import from a Solana, Sui, Monad, or Ethereum private key.</span>
+                  <span className="muted">Import from a Solana, Monad, Ethereum, or Zcash private key.</span>
                 </button>
                 {!isEasyTrack ? (
                   <>
@@ -1085,13 +1089,9 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                       placeholder={
                         privateKeyChain === 'solana'
                           ? 'Paste a base58 string, base64 string, or JSON byte array'
-                          : privateKeyChain === 'sui'
-                            ? 'Paste a suiprivkey string, base64 string, hex string, or JSON byte array'
-                            : privateKeyChain === 'monad'
-                              ? 'Paste a 32-byte hex private key'
-                              : privateKeyChain === 'zcash'
-                                ? 'Paste a 32-byte hex key or transparent WIF key'
-                                : 'Paste a 32-byte hex private key'
+                          : privateKeyChain === 'zcash'
+                            ? 'Paste a 32-byte hex key or transparent WIF key'
+                            : 'Paste a 32-byte hex private key'
                       }
                       value={importPrivateKey}
                       onChange={(event) => setImportPrivateKey(event.target.value)}
@@ -1116,11 +1116,7 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                       placeholder={
                         watchOnlyChain === 'solana'
                           ? 'Paste a Solana public key'
-                          : watchOnlyChain === 'sui'
-                            ? 'Paste a Sui wallet address'
-                            : watchOnlyChain === 'monad'
-                              ? 'Paste a Monad wallet address'
-                              : 'Paste an Ethereum wallet address'
+                          : `Paste the ${getChainLabel(watchOnlyChain)} wallet address`
                       }
                       value={watchOnlyPublicKey}
                       onChange={(event) => setWatchOnlyPublicKey(event.target.value)}
@@ -1148,7 +1144,7 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                   </label>
                   <p className="muted">
                     Connect your Ledger, unlock it, open the {getChainLabel(ledgerChain)} app, then scan derived accounts on{' '}
-                    {ledgerChain === 'solana' ? network : ledgerChain === 'sui' ? (network === 'devnet' ? 'devnet' : 'mainnet') : network === 'devnet' ? 'testnet' : 'mainnet'}.
+                    {ledgerChain === 'solana' ? network : network === 'devnet' ? 'testnet' : 'mainnet'}.
                   </p>
                   <div className="inline wrap-actions">
                     <Button tone="secondary" onClick={() => handleLedgerScanClick()} disabled={scanningLedger}>
@@ -1224,9 +1220,9 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
             : isEasyRestorePath
               ? 'Protect restored wallet'
               : requiresPassword
-                ? isAppendFlow
-                  ? 'Use existing password'
-                  : 'Set password'
+                ? useBiometrics
+                  ? 'Confirm with biometrics'
+                  : existingPassword ? 'Use existing password' : 'Set password'
                 : 'Watch-only ready'
         }
       >
@@ -1249,10 +1245,22 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
               )}
               {!biometricSupported ? <p className="danger-box">Passkey setup is not available on this device or in this extension build.</p> : null}
             </>
+          ) : useBiometrics ? (
+            <>
+              <p className="muted">Use your device’s biometrics to add this wallet to your existing vault.</p>
+              <Button tone="secondary" disabled={submitting} onClick={() => { setUsePassword(true); setError(null); }}>
+                Use password instead
+              </Button>
+            </>
           ) : requiresPassword ? (
             <>
+              {biometricConfig ? (
+                <Button tone="secondary" disabled={submitting} onClick={() => { setUsePassword(false); setPassword(''); setError(null); }}>
+                  Use biometrics instead
+                </Button>
+              ) : null}
               <label className="stack">
-                <span className="muted">{isAppendFlow ? 'Existing password' : 'Password'}</span>
+                <span className="muted">{existingPassword ? 'Existing password' : 'Password'}</span>
                 <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
               </label>
               {needsPasswordConfirmation ? (
@@ -1262,7 +1270,7 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                 </label>
               ) : null}
               <p className="muted">
-                {isAppendFlow
+                {existingPassword
                   ? 'Use your existing wallet password so this wallet can be unlocked alongside the others.'
                   : isEasyRestorePath
                     ? 'Use at least 8 characters. This password protects the restored wallet on this device.'
@@ -1316,6 +1324,7 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
             Back
           </Button>
           <Button
+            disabled={mode === 'create' && !isEasyTrack && !confirmBackup}
             onClick={() => {
               if (!isRecoveryStepValid) {
                 setError(
@@ -1351,11 +1360,11 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
 
     return (
       <div className="inline wrap-actions">
-        <Button tone="secondary" onClick={() => setStep(2)}>
+        <Button tone="secondary" disabled={submitting} onClick={() => setStep(2)}>
           Back
         </Button>
         <Button
-          disabled={!isFinalStepValid}
+          disabled={submitting || !isFinalStepValid}
           onClick={handleSubmit}
         >
           {submitting
@@ -1399,11 +1408,11 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                             ? `Add a ${getChainLabel(watchOnlyChain)} wallet`
                             : 'Connect your Ledger'
                 : requiresPassword
-                  ? isEasyTrack
-                    ? 'Secure this wallet'
-                    : isAppendFlow
-                      ? 'Use your existing password'
-                    : 'Set your password'
+                  ? useBiometrics
+                    ? 'Confirm with biometrics'
+                    : isEasyTrack
+                      ? 'Secure this wallet'
+                      : existingPassword ? 'Use your existing password' : 'Set your password'
                   : isEasyPasskeyPath
                     ? 'Finish passkey setup'
                   : 'Review watch-only wallet'}
@@ -1491,22 +1500,6 @@ async function requestLedgerCandidates(input: {
     case 'ethereum': {
       const network = input.network === 'devnet' ? 'sepolia' : 'mainnet';
       const accounts = await requestEthereumLedgerAccounts({
-        network,
-        count: input.count,
-        promptForPermission: input.promptForPermission
-      });
-
-      return accounts.map((account: { index: number; publicKey: string; derivationPath: string; balanceLabel: string; label: string }) => ({
-        index: account.index,
-        publicKey: account.publicKey,
-        derivationPath: account.derivationPath,
-        balanceLabel: account.balanceLabel,
-        label: account.label
-      }));
-    }
-    case 'sui': {
-      const network = input.network === 'devnet' ? 'devnet' : 'mainnet';
-      const accounts = await requestSuiLedgerAccounts({
         network,
         count: input.count,
         promptForPermission: input.promptForPermission

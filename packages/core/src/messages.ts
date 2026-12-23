@@ -484,6 +484,10 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
     network: z.enum(['mainnet-beta', 'devnet'])
   }),
   z.object({
+    type: z.literal('wallet_set_legacy_sui_visibility'),
+    visible: z.boolean()
+  }),
+  z.object({
     type: z.literal('wallet_set_chain'),
     chain: z.enum(['solana', 'sui', 'monad', 'ethereum', 'zcash'])
   }),

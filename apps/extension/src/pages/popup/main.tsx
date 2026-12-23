@@ -131,7 +131,7 @@ type PopupView = 'home' | 'discover' | 'send' | 'receive' | 'swap' | 'bridge' | 
 type HomeTab = 'tokens' | 'rebalance' | 'community' | 'governance' | 'collectibles' | 'activity' | 'staking';
 
 const WALLET_FAQ = [
-  ['Which networks does Grape support?', 'Grape can manage Solana, Sui, Monad, Ethereum, and transparent Zcash wallets. Shielded Zcash addresses are not supported yet.'],
+  ['Which networks does Grape support?', 'Grape can manage Solana, Monad, Ethereum, and transparent Zcash wallets. Shielded Zcash addresses are not supported yet.'],
   ['How do swaps and bridges work?', 'Solana swaps use Jupiter routing. Cross-chain routes use LI.FI where supported. Review the input, output, minimum received, price impact, fees, and destination chain before signing.'],
   ['What is the portfolio rebalancer?', 'The optional Solana rebalancer plans multiple Jupiter swaps around target allocations. Transactions are independent, so execution can stop after a partial rebalance.'],
   ['What can I do in Discover?', 'Discover provides a chain-specific dApp directory, search, and recently connected sites. Connecting or signing still requires wallet support for that chain and action.'],
@@ -244,7 +244,8 @@ const CHAIN_OPTIONS = [
   { id: 'ethereum', label: 'Ethereum', shortLabel: 'ETH', enabled: true },
   { id: 'zcash', label: 'Zcash', shortLabel: 'ZEC', enabled: true }
 ] as const;
-const VISIBLE_CHAIN_OPTIONS = CHAIN_OPTIONS.filter((chain) => chain.enabled);
+const DEFAULT_CHAIN_OPTIONS = CHAIN_OPTIONS.filter((chain) => chain.enabled && chain.id !== 'sui');
+const SUI_NOTICE_KEY = 'grape:sui-sunset-dismissed:v1';
 type DiscoverCategory = 'Spend & cash out' | 'All' | 'DeFi' | 'Staking' | 'Collectibles' | 'Governance' | 'Community' | 'Analytics' | 'Explorer' | 'Tools';
 type DiscoverDapp = {
   name: string;
@@ -1842,6 +1843,7 @@ function PopupPage() {
   const [incidentResult, setIncidentResult] = useState<IncidentResponseResponse | null>(null);
   const [incidentError, setIncidentError] = useState<string | null>(null);
   const [unlockWelcomeMenuOpen, setUnlockWelcomeMenuOpen] = useState(false);
+  const [suiNoticeDismissed, setSuiNoticeDismissed] = useState(() => localStorage.getItem(SUI_NOTICE_KEY) === '1');
   const [walletSwitcherOpen, setWalletSwitcherOpen] = useState(false);
   const [walletAssetValueCache, setWalletAssetValueCache] = useState<AssetValueCache>({});
   const [walletSwitcherChain, setWalletSwitcherChain] = useState<WalletStateResponse['wallet']['selectedChain']>('solana');
@@ -1865,6 +1867,10 @@ function PopupPage() {
   const surface = document.body.dataset.surface ?? 'page';
   const surfaceId = document.body.dataset.surfaceId ?? '';
   const isPopupSurface = surface === 'popup';
+  const hasLegacySui = state?.wallet.wallets.some((entry) => entry.chain === 'sui');
+  const suiOnly = hasLegacySui && state?.wallet.wallets.every((entry) => entry.chain === 'sui');
+  const showSui = suiOnly || state?.wallet.showLegacySui;
+  const visibleChainOptions = showSui ? CHAIN_OPTIONS : DEFAULT_CHAIN_OPTIONS;
   const selectedChainValue = state?.wallet.selectedChain ?? 'solana';
 
   const refresh = async (forceAssets = false): Promise<boolean> => {
@@ -2259,7 +2265,7 @@ function PopupPage() {
 
   useEffect(() => {
     const walletEntries = state?.wallet.wallets ?? [];
-    const availableChains = VISIBLE_CHAIN_OPTIONS.filter((chain) =>
+    const availableChains = visibleChainOptions.filter((chain) =>
       walletEntries.some((walletEntry) => walletEntry.chain === chain.id)
     );
     if (availableChains.length === 0) {
@@ -2272,7 +2278,7 @@ function PopupPage() {
     if (!availableChains.some((chain) => chain.id === walletSwitcherChain) || (!walletSwitcherOpen && walletSwitcherChain !== defaultChain)) {
       setWalletSwitcherChain(defaultChain);
     }
-  }, [selectedChainValue, state?.wallet.wallets, walletSwitcherChain, walletSwitcherOpen]);
+  }, [selectedChainValue, state?.wallet.wallets, walletSwitcherChain, walletSwitcherOpen, visibleChainOptions]);
 
   useEffect(() => {
     if (selectedChainValue !== 'ethereum' && selectedChainValue !== 'monad') {
@@ -4476,7 +4482,7 @@ function PopupPage() {
 
   const bridgeDestinationChainOptions = useMemo(
     () =>
-      VISIBLE_CHAIN_OPTIONS.filter(
+      DEFAULT_CHAIN_OPTIONS.filter(
         (chain) =>
           chain.id !== selectedChain &&
           (bridgeAsset === 'native' || Boolean(BRIDGE_USDC_ADDRESS[chain.id])) &&
@@ -4639,10 +4645,10 @@ function PopupPage() {
   }
 
   function renderChainSwitcher(compact = false) {
-    const availableChains = VISIBLE_CHAIN_OPTIONS.filter((chain) =>
+    const availableChains = visibleChainOptions.filter((chain) =>
       wallet.wallets.some((walletEntry) => walletEntry.chain === chain.id)
     );
-    const selectedChainOption = VISIBLE_CHAIN_OPTIONS.find((chain) => chain.id === selectedChain) ?? availableChains[0];
+    const selectedChainOption = visibleChainOptions.find((chain) => chain.id === selectedChain) ?? availableChains[0];
 
     return (
       <DropdownMenu.Root>
@@ -5528,7 +5534,7 @@ function PopupPage() {
   }
 
   function renderWalletSwitcher() {
-    const availableChains = VISIBLE_CHAIN_OPTIONS.filter((chain) =>
+    const availableChains = visibleChainOptions.filter((chain) =>
       wallet.wallets.some((walletEntry) => walletEntry.chain === chain.id)
     );
     const visibleChain = availableChains.find((chain) => chain.id === walletSwitcherChain) ?? availableChains[0];
@@ -5547,7 +5553,8 @@ function PopupPage() {
       const network = wallet.chainState[walletEntry.chain].selectedNetwork;
       return walletAssetValueCache[`${walletEntry.id}:${network}:${account.publicKey}`] ?? null;
     };
-    const cachedWalletValues = wallet.wallets
+    const visibleWallets = wallet.wallets.filter((entry) => showSui || entry.chain !== 'sui');
+    const cachedWalletValues = visibleWallets
       .map((walletEntry) => getWalletCachedValue(walletEntry)?.data.totalUsdValue)
       .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
     const allWalletsTotal = cachedWalletValues.reduce((sum, value) => sum + value, 0);
@@ -5584,7 +5591,7 @@ function PopupPage() {
             <div className="wallet-switcher-total">
               <span>Total cached value</span>
               <strong>{maskSensitiveValue(formatUsd(allWalletsTotal) ?? '$0.00', privacyMode)}</strong>
-              <small>{cachedWalletValues.length} of {wallet.wallets.length} wallets valued</small>
+              <small>{cachedWalletValues.length} of {visibleWallets.length} wallets valued</small>
             </div>
             {availableChains.length > 1 ? (
               <div className="wallet-switcher-chain-tabs" role="tablist" aria-label="Wallet chains">
@@ -8062,6 +8069,39 @@ function PopupPage() {
     setView('settings');
   }
 
+  function renderSuiNotice(dismissible = false) {
+    if (!hasLegacySui || (dismissible && suiNoticeDismissed)) return null;
+    return (
+      <div className="warning-box stack" role="status">
+        <strong>SUI support is ending</strong>
+        <span>
+          {showSui ? 'Your SUI wallets are still available.' : 'Your SUI wallets are hidden. You can show them again in wallet settings.'}
+          {' '}Check your balances and move any assets to a supported SUI wallet.
+        </span>
+        <div className="inline wrap-actions">
+          {!suiOnly ? (
+            <Button tone="secondary" onClick={async () => {
+              try {
+                await sendRuntimeMessage({ type: 'wallet_set_legacy_sui_visibility', visible: !showSui });
+                await refresh();
+              } catch (error) {
+                setSurfaceError(error instanceof Error ? error.message : 'Unable to update SUI visibility.');
+              }
+            }}>
+              {showSui ? 'Hide SUI wallets' : 'Show SUI wallets'}
+            </Button>
+          ) : null}
+          {dismissible ? (
+            <Button tone="secondary" onClick={() => {
+              localStorage.setItem(SUI_NOTICE_KEY, '1');
+              setSuiNoticeDismissed(true);
+            }}>Dismiss</Button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   function renderSettings() {
     const trackedReputationCount = wallet.trackedReputationSpaceIds.length;
     const trackedVerificationCount = wallet.trackedVerificationSpaceIds.length;
@@ -8589,6 +8629,7 @@ function PopupPage() {
           summary: selectedNetworkLabel,
           children: (
           <div className="stack settings-panel-grid">
+            {renderSuiNotice()}
             {networkSettings}
             {displaySettings}
             {!wideSettings ? <>{addonSettings}{connectionSettings}{appearanceSettings}{securitySettings}</> : null}
@@ -9938,9 +9979,9 @@ function PopupPage() {
   }
 
   function renderBridge() {
-    const sourceChainOption = VISIBLE_CHAIN_OPTIONS.find((option) => option.id === selectedChain) ?? VISIBLE_CHAIN_OPTIONS[0];
+    const sourceChainOption = visibleChainOptions.find((option) => option.id === selectedChain) ?? visibleChainOptions[0];
     const destinationChainOption =
-      VISIBLE_CHAIN_OPTIONS.find((option) => option.id === bridgeDestinationChain) ?? bridgeDestinationChainOptions[0] ?? null;
+      visibleChainOptions.find((option) => option.id === bridgeDestinationChain) ?? bridgeDestinationChainOptions[0] ?? null;
     const stablecoin = bridgeAsset === 'USDC';
     const sourceToken = stablecoin ? assets.tokens.find(token => selectedChain === 'solana' ? token.mint === BRIDGE_USDC_ADDRESS[selectedChain] : token.mint.toLowerCase() === BRIDGE_USDC_ADDRESS[selectedChain]?.toLowerCase()) : undefined;
     const sourceSymbol = stablecoin ? 'USDC' : assets.nativeSymbol ?? LIFI_NATIVE_SYMBOL[selectedChain];
@@ -10392,6 +10433,7 @@ function PopupPage() {
       }
       actions={view === 'home' || view === 'send' || view === 'bridge' ? undefined : <div className="inline popup-actions">{isPopupSurface ? <button type="button" className="mini-icon-button subtle" onClick={() => void handleOpenInTab()} aria-label="Expand wallet" title="Expand wallet"><Maximize2 size={18} /></button> : null}{renderWalletMenu()}</div>}
     >
+      {view === 'home' ? renderSuiNotice(true) : null}
       {view === 'home' ? renderHome() : null}
       {view === 'discover' ? renderDiscover() : null}
       {view === 'send' ? renderSend() : null}
