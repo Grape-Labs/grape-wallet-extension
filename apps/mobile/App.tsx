@@ -1504,6 +1504,8 @@ function GrapeApp() {
     const timer = setTimeout(() => setManualAssetRefreshStatus('idle'), manualAssetRefreshStatus === 'success' ? 1800 : 3000);
     return () => clearTimeout(timer);
   }, [manualAssetRefreshStatus]);
+  const [activityRefreshNonce, setActivityRefreshNonce] = useState(0);
+  const [activityRefreshFailed, setActivityRefreshFailed] = useState(false);
   const [activityLoading, setActivityLoading] = useState(false);
   const [submitLoading, setSubmitLoading] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<string | null>(null);
@@ -2011,6 +2013,22 @@ function GrapeApp() {
     }
     setMainTab(tab);
   }
+
+  const returnToSetupChoices = useCallback(() => {
+    Keyboard.dismiss();
+    setSetupStep('choose');
+    setError(null);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || screen !== 'setup' || setupStep !== 'details') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (qrScannerVisible) setQrScannerVisible(false);
+      else if (!submitLoading && !biometricLoading) returnToSetupChoices();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [screen, setupStep, qrScannerVisible, submitLoading, biometricLoading, returnToSetupChoices]);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || screen !== 'ready') return;
@@ -3138,13 +3156,12 @@ function GrapeApp() {
       }
 
       setActivityLoading(true);
+      setActivityRefreshFailed(false);
       try {
-        const nextActivity = await loadWalletActivity(selectedWallet).catch(() => []);
-        if (!mounted) {
-          return;
-        }
-
-        setRemoteActivity(nextActivity);
+        const nextActivity = await loadWalletActivity(selectedWallet);
+        if (mounted) setRemoteActivity(nextActivity);
+      } catch {
+        if (mounted) setActivityRefreshFailed(true);
       } finally {
         if (mounted) {
           setActivityLoading(false);
@@ -3156,7 +3173,7 @@ function GrapeApp() {
     return () => {
       mounted = false;
     };
-  }, [mainTab, selectedWallet, unlocked]);
+  }, [mainTab, selectedWallet, unlocked, activityRefreshNonce]);
 
   useEffect(() => {
     let mounted = true;
@@ -6793,55 +6810,39 @@ function GrapeApp() {
   }
 
   function renderSetupModeChoices() {
+    const options = [
+      { id: 'restore', icon: 'smartphone', title: 'Move from another device', hint: 'Use a QR code and pairing code from Grape.' },
+      { id: 'create', icon: 'plus-circle', title: 'Create a new wallet', hint: 'Generate a new recovery phrase.' },
+      { id: 'import', icon: 'download', title: 'Import an existing wallet', hint: 'Use a recovery phrase, private key or Ledger.' }
+    ] as const;
     return (
       <View style={styles.setupOptionStack}>
-        <Pressable
-          style={[
-            styles.setupOptionCard,
-            setupMode === 'create' ? styles.setupOptionCardActive : null
-          ]}
-          onPress={() => {
-            setSetupMode('create');
-            setGeneratedMnemonic(createWalletMnemonic(mnemonicLength));
-            setSetupStep('details');
-            setConfirmBackedUp(false);
-            setConfirmPasskeyOnlyAccess(false);
-            setError(null);
-          }}
-        >
-          <Text
-            style={[
-              styles.setupOptionTitle,
-              setupMode === 'create' ? styles.setupOptionTitleActive : null
-            ]}
+        {options.map(option => (
+          <Pressable
+            key={option.id}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.setupOptionCard, styles.setupOptionHeader, pressed && styles.setupOptionCardActive]}
+            onPress={() => {
+              if (option.id === 'create') {
+                setGeneratedMnemonic(createWalletMnemonic(mnemonicLength));
+              } else {
+                setImportKind(option.id === 'restore' ? 'restore' : 'mnemonic');
+              }
+              setSetupMode(option.id === 'create' ? 'create' : 'import');
+              setSetupStep('details');
+              setConfirmBackedUp(false);
+              setConfirmPasskeyOnlyAccess(false);
+              setError(null);
+            }}
           >
-            Create wallet
-          </Text>
-          <Text style={styles.setupOptionMeta}>Generate a fresh recovery phrase and derive your mobile wallets from it.</Text>
-        </Pressable>
-        <Pressable
-          style={[
-            styles.setupOptionCard,
-            setupMode === 'import' ? styles.setupOptionCardActive : null
-          ]}
-          onPress={() => {
-            setSetupMode('import');
-            setSetupStep('details');
-            setConfirmBackedUp(false);
-            setConfirmPasskeyOnlyAccess(false);
-            setError(null);
-          }}
-        >
-          <Text
-            style={[
-              styles.setupOptionTitle,
-              setupMode === 'import' ? styles.setupOptionTitleActive : null
-            ]}
-          >
-            Import wallet
-          </Text>
-          <Text style={styles.setupOptionMeta}>Bring in an existing recovery phrase, private key, or Restore from Grape handoff.</Text>
-        </Pressable>
+            <Feather name={option.icon} size={21} color={activeTheme.grape} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.setupOptionTitle}>{option.title}</Text>
+              <Text style={styles.setupOptionMeta}>{option.hint}</Text>
+            </View>
+            <Feather name="chevron-right" size={18} color={activeTheme.muted} />
+          </Pressable>
+        ))}
       </View>
     );
   }
@@ -6874,22 +6875,21 @@ function GrapeApp() {
               }
             ]}
           >
-            <View style={styles.heroBlock}>
-              <GrapeStartupMark size={96} reduceMotion={reduceMotion}>{renderBrandLogo(60)}</GrapeStartupMark>
-              <Text style={styles.brand}>GRAPE</Text>
-              <Text style={[styles.heroTitle, isCompact ? styles.heroTitleCompact : null]}>Set up your wallet</Text>
-              <Text style={styles.heroCopy}>
-                Generate a new recovery phrase or import an existing wallet. Recovery options stay explicit before you commit.
-              </Text>
-            </View>
-
-            {setupStep === 'choose' ? renderSetupModeChoices() : (
+            {setupStep === 'choose' ? (
+              <>
+                <View style={styles.heroBlock}>
+                  <GrapeStartupMark size={96} reduceMotion={reduceMotion}>{renderBrandLogo(60)}</GrapeStartupMark>
+                  <Text style={styles.brand}>GRAPE</Text>
+                  <Text style={[styles.heroTitle, isCompact ? styles.heroTitleCompact : null]}>Set up your wallet</Text>
+                </View>
+                {renderSetupModeChoices()}
+              </>
+            ) : (
               <Pressable
+                accessibilityRole="button"
+                disabled={submitLoading || biometricLoading}
                 style={styles.detailBackRow}
-                onPress={() => {
-                  setSetupStep('choose');
-                  setError(null);
-                }}
+                onPress={returnToSetupChoices}
               >
                 <Feather name="chevron-left" size={18} color={activeTheme.text} />
                 <Text style={styles.detailBackText}>Back to wallet options</Text>
@@ -9355,9 +9355,15 @@ function GrapeApp() {
           </View>
         ) : null}
         <View style={styles.stack}>
-          {filteredActivity.length === 0 ? (
+          {activityRefreshFailed ? (
             <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>No activity yet</Text>
+              <Text accessibilityRole="alert" style={styles.sectionHint}>Couldn’t update activity. Recent transactions may be missing.</Text>
+              <PaperButton onPress={() => setActivityRefreshNonce(value => value + 1)}>Try again</PaperButton>
+            </View>
+          ) : null}
+          {filteredActivity.length === 0 && !activityRefreshFailed ? (
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>{activityLoading ? 'Updating activity' : 'No activity yet'}</Text>
               <Text style={styles.sectionHint}>
                 {activityLoading
                   ? 'Loading recent activity...'
@@ -10606,10 +10612,10 @@ function GrapeApp() {
       : discover ? renderDiscoverTab() : renderSettingsTab();
     return <KeyboardAvoidingView style={styles.screenFlex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
       <ScrollView
-        refreshControl={route === 'home' && attachMainRef ? (
+        refreshControl={(route === 'home' || route === 'activity') && attachMainRef ? (
           <RefreshControl
-            refreshing={manualAssetRefreshStatus === 'refreshing'}
-            onRefresh={() => void handleManualAssetRefresh()}
+            refreshing={route === 'activity' ? activityLoading : manualAssetRefreshStatus === 'refreshing'}
+            onRefresh={() => route === 'activity' ? setActivityRefreshNonce(value => value + 1) : void handleManualAssetRefresh()}
             tintColor={activeTheme.grape}
             colors={[activeTheme.grape]}
             progressViewOffset={safeAreaInsets.top}

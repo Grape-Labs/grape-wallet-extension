@@ -196,7 +196,7 @@ export function OnboardingView(props: OnboardingViewProps) {
   const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
   const isAppendFlow = searchParams.get('append') === '1';
   const requestedMode = searchParams.get('mode');
-  const [setupTrack, setSetupTrack] = useState<SetupTrack>('easy');
+  const [setupTrack, setSetupTrack] = useState<SetupTrack>('advanced');
   const [easySetupMethod, setEasySetupMethod] = useState<EasySetupMethod>('import');
   const [mode, setMode] = useState<SetupMode>('import');
   const [step, setStep] = useState<SetupStep>(1);
@@ -727,12 +727,12 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
   function renderStepContent() {
     if (step === 1) {
       return (
-        <Card title="How do you want to add this wallet?">
+        <Card>
           <div className="stack">
-            <p className="muted">Pick the path that matches what you already have.</p>
             <div className="stack">
               <button
                 type="button"
+                aria-pressed={isEasyRestorePath}
                 className={`choice-card ${isEasyRestorePath ? 'active' : ''}`.trim()}
                 onClick={() => {
                   setSetupTrack('easy');
@@ -745,10 +745,11 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                 }}
               >
                 <strong>Move from another Grape device</strong>
-                <span className="muted">Use the QR handoff and pairing code from an existing Grape wallet.</span>
+                <span className="muted">Use a QR code and pairing code from Grape.</span>
               </button>
               <button
                 type="button"
+                aria-pressed={setupTrack === 'advanced' && mode === 'create'}
                 className={`choice-card ${setupTrack === 'advanced' && mode === 'create' ? 'active' : ''}`.trim()}
                 onClick={() => {
                   setSetupTrack('advanced');
@@ -759,10 +760,11 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                 }}
               >
                 <strong>Create new wallet</strong>
-                <span className="muted">Generate a fresh recovery phrase and create a new wallet in Grape.</span>
+                <span className="muted">Generate a new recovery phrase.</span>
               </button>
               <button
                 type="button"
+                aria-pressed={setupTrack === 'advanced' && mode === 'import'}
                 className={`choice-card ${setupTrack === 'advanced' && mode === 'import' ? 'active' : ''}`.trim()}
                 onClick={() => {
                   setSetupTrack('advanced');
@@ -777,7 +779,6 @@ async function scanLedgerAccounts(nextScanCount = ledgerScanCount) {
                 <span className="muted">Use a recovery phrase, private key, Ledger, or watch-only address.</span>
               </button>
             </div>
-            <p className="muted">Wallet approval setup is planned, but it is not available in this build yet.</p>
           </div>
         </Card>
       );
