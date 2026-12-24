@@ -79,6 +79,7 @@ import {
   Linking,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
@@ -1498,6 +1499,11 @@ function GrapeApp() {
   const [assetTokenActivityLoading, setAssetTokenActivityLoading] = useState(false);
   const [assetsLoading, setAssetsLoading] = useState(false);
   const [manualAssetRefreshStatus, setManualAssetRefreshStatus] = useState<'idle' | 'refreshing' | 'success' | 'error'>('idle');
+  useEffect(() => {
+    if (manualAssetRefreshStatus !== 'success' && manualAssetRefreshStatus !== 'error') return;
+    const timer = setTimeout(() => setManualAssetRefreshStatus('idle'), manualAssetRefreshStatus === 'success' ? 1800 : 3000);
+    return () => clearTimeout(timer);
+  }, [manualAssetRefreshStatus]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [submitLoading, setSubmitLoading] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<string | null>(null);
@@ -1653,7 +1659,12 @@ function GrapeApp() {
   const [exportLoading, setExportLoading] = useState(false);
   const [exportReveal, setExportReveal] = useState(false);
   const [exportedPrivateKey, setExportedPrivateKey] = useState<string | null>(null);
-  const [copiedReceiveAddress, setCopiedReceiveAddress] = useState(false);
+  const [copyReceipt, setCopyReceipt] = useState<{ address: string } | null>(null);
+  useEffect(() => {
+    if (!copyReceipt) return;
+    const timer = setTimeout(() => setCopyReceipt(null), 1600);
+    return () => clearTimeout(timer);
+  }, [copyReceipt]);
   const [copiedPrivateKey, setCopiedPrivateKey] = useState(false);
   const [exportVerifiedWalletId, setExportVerifiedWalletId] = useState<string | null>(null);
   const [deviceLinkSession, setDeviceLinkSession] = useState<MobileDeviceLinkSession | null>(null);
@@ -2040,6 +2051,7 @@ function GrapeApp() {
   }, [deferredNavigation, stackSigningBusy]);
 
   const selectedWallet = useMemo(() => getSelectedWallet(walletState), [walletState]);
+  const copiedReceiveAddress = Boolean(copyReceipt && copyReceipt.address === selectedWallet?.address);
   const portfolioStakingAvailable = selectedWallet?.chain === 'solana';
   const portfolioNftsAvailable = !!selectedWallet && ['solana', 'ethereum', 'monad', 'sui'].includes(selectedWallet.chain);
   useEffect(() => { setSubmissionNotice(null); setTransactionReview(null); setActivityDetailId(null); setStakingError(null); setStakingNotice(null); }, [selectedWallet?.id, screen]);
@@ -4965,7 +4977,6 @@ function GrapeApp() {
     setManualAssetRefreshStatus('refreshing');
     const succeeded = await handleRefreshAssets();
     setManualAssetRefreshStatus(succeeded ? 'success' : 'error');
-    setTimeout(() => setManualAssetRefreshStatus('idle'), succeeded ? 1800 : 3000);
   }
 
   async function refreshAssetsAfterCleanup() {
@@ -5446,18 +5457,21 @@ function GrapeApp() {
       return;
     }
 
-    await Share.share({
-      title: `${selectedWallet.name} address`,
-      message: `${selectedWallet.name}\n${selectedWallet.address}`
-    });
+    try {
+      await Share.share({
+        title: `${selectedChainMeta.label} address`,
+        message: `${selectedChainMeta.label} address\n${selectedWallet.address}`
+      });
+    } catch {
+      setError('Unable to share the address. Try copying it instead.');
+    }
   }
 
   async function handleCopyAddress() {
     if (!selectedWallet?.address) return;
     try {
       await Clipboard.setStringAsync(selectedWallet.address);
-      setCopiedReceiveAddress(true);
-      setTimeout(() => setCopiedReceiveAddress(false), 1600);
+      setCopyReceipt({ address: selectedWallet.address });
     } catch {
       setError('Unable to copy the wallet address.');
     }
@@ -8222,7 +8236,7 @@ function GrapeApp() {
             <View style={styles.qrSurface}>
               <QRCode
                 value={selectedWallet.address}
-                size={220}
+                size={Math.max(120, Math.min(220, width - 144))}
                 color="#11131a"
                 backgroundColor="#ffffff"
               />
@@ -8235,14 +8249,14 @@ function GrapeApp() {
         </View>
         <View style={styles.receiveAddressCard}>
           <Text style={styles.receiveAddressLabel}>{selectedWallet?.name ?? 'Wallet'}</Text>
-          <Text style={styles.receiveAddressValue}>{selectedWallet?.address ?? '--'}</Text>
+          <Text selectable style={styles.receiveAddressValue}>{selectedWallet?.address ?? '--'}</Text>
         </View>
         <View style={styles.receiveActionsRow}>
-          <Pressable style={styles.receiveActionButton} onPress={() => void handleCopyAddress()} disabled={!selectedWallet?.address}>
+          <Pressable accessibilityRole="button" style={({ pressed }) => [styles.receiveActionButton, pressed && { opacity: 0.65 }]} onPress={() => void handleCopyAddress()} disabled={!selectedWallet?.address}>
             <Feather name={copiedReceiveAddress ? 'check' : 'copy'} size={16} color={activeTheme.text} />
             <Text style={styles.receiveActionText}>{copiedReceiveAddress ? 'Copied' : 'Copy address'}</Text>
           </Pressable>
-          <Pressable style={styles.receiveActionButton} onPress={() => void handleShareAddress()} disabled={!selectedWallet?.address}>
+          <Pressable accessibilityRole="button" style={({ pressed }) => [styles.receiveActionButton, pressed && { opacity: 0.65 }]} onPress={() => void handleShareAddress()} disabled={!selectedWallet?.address}>
             <Feather name="share-2" size={16} color={activeTheme.text} />
             <Text style={styles.receiveActionText}>Share address</Text>
           </Pressable>
@@ -10591,7 +10605,17 @@ function GrapeApp() {
       : route === 'governance' ? renderGovernanceTab() : route === 'activity' ? renderActivityTab()
       : discover ? renderDiscoverTab() : renderSettingsTab();
     return <KeyboardAvoidingView style={styles.screenFlex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
-      <ScrollView ref={attachMainRef ? mainScrollRef : undefined} contentContainerStyle={[styles.mainContent, { paddingLeft: discover ? 0 : screenPadding + (isWide ? 0 : safeAreaInsets.left), paddingRight: discover ? 0 : screenPadding + safeAreaInsets.right, paddingTop: (route === 'receive' || route === 'governance' ? 0 : safeAreaInsets.top) + 18, paddingBottom: discover ? 0 : isWalletTab(route) && !isWide ? 140 : 32 + safeAreaInsets.bottom, flexGrow: discover ? 1 : undefined }]} scrollEnabled={!discover} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+      <ScrollView
+        refreshControl={route === 'home' && attachMainRef ? (
+          <RefreshControl
+            refreshing={manualAssetRefreshStatus === 'refreshing'}
+            onRefresh={() => void handleManualAssetRefresh()}
+            tintColor={activeTheme.grape}
+            colors={[activeTheme.grape]}
+            progressViewOffset={safeAreaInsets.top}
+          />
+        ) : undefined}
+        ref={attachMainRef ? mainScrollRef : undefined} contentContainerStyle={[styles.mainContent, { paddingLeft: discover ? 0 : screenPadding + (isWide ? 0 : safeAreaInsets.left), paddingRight: discover ? 0 : screenPadding + safeAreaInsets.right, paddingTop: (route === 'receive' || route === 'governance' ? 0 : safeAreaInsets.top) + 18, paddingBottom: discover ? 0 : isWalletTab(route) && !isWide ? 140 : 32 + safeAreaInsets.bottom, flexGrow: discover ? 1 : undefined }]} scrollEnabled={!discover} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
         <View ref={attachMainRef ? mainScreenContentRef : undefined} collapsable={false} style={[styles.screenShell, { maxWidth: isWide && !['home', 'discover', 'staking', 'nfts', 'settings'].includes(route) ? 760 : contentMaxWidth, flex: discover ? 1 : undefined }]}>
           {error && attachMainRef ? <View style={styles.inlineErrorCard}><Text style={styles.errorText}>{redactRpcDetails(error)}</Text></View> : null}
           {content}
@@ -13690,7 +13714,7 @@ function createStyles(palette: MobileThemePalette, tablet = false) {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 40,
+    minHeight: 48,
     paddingHorizontal: 12,
     borderRadius: 999,
     borderWidth: 1,
@@ -13708,6 +13732,7 @@ function createStyles(palette: MobileThemePalette, tablet = false) {
     gap: 10
   },
   receiveActionText: {
+    flexShrink: 1,
     color: palette.text,
     fontSize: 14,
     fontWeight: '700'

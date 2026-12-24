@@ -1590,8 +1590,13 @@ function PopupPage() {
   const [discoverCategory, setDiscoverCategory] = useState<DiscoverCategory>('All');
   const [discoverFeed, setDiscoverFeed] = useState<DiscoverFeedItem[]>([]);
   const [discoverFeedLoading, setDiscoverFeedLoading] = useState(false);
-  const [copiedAddress, setCopiedAddress] = useState(false);
-  const [receiveQr, setReceiveQr] = useState('');
+  const [copyReceipt, setCopyReceipt] = useState<{ address: string } | null>(null);
+  useEffect(() => {
+    if (!copyReceipt) return;
+    const timer = setTimeout(() => setCopyReceipt(null), 1200);
+    return () => clearTimeout(timer);
+  }, [copyReceipt]);
+  const [receiveQr, setReceiveQr] = useState<{ address: string; url: string } | null>(null);
   const [assetId, setAssetId] = useState(() => parseInitialAssetId());
   const [inlineSwap, setInlineSwap] = useState(false);
   const [wideSettings, setWideSettings] = useState(() => document.body.dataset.page === 'wallet' && window.matchMedia('(min-width: 760px)').matches);
@@ -1713,6 +1718,11 @@ function PopupPage() {
   const bridgeQuoteRequestRef = useRef(0);
   const [assetsLoading, setAssetsLoading] = useState(false);
   const [manualRefreshStatus, setManualRefreshStatus] = useState<'idle' | 'refreshing' | 'success' | 'error'>('idle');
+  useEffect(() => {
+    if (manualRefreshStatus !== 'success' && manualRefreshStatus !== 'error') return;
+    const timer = setTimeout(() => setManualRefreshStatus('idle'), manualRefreshStatus === 'success' ? 1800 : 4000);
+    return () => clearTimeout(timer);
+  }, [manualRefreshStatus]);
   const [reputation, setReputation] = useState<WalletReputationResponse>({
     spaces: [],
     totalPoints: '0',
@@ -1932,7 +1942,6 @@ function PopupPage() {
     setManualRefreshStatus('refreshing');
     const succeeded = await refresh(true);
     setManualRefreshStatus(succeeded ? 'success' : 'error');
-    window.setTimeout(() => setManualRefreshStatus('idle'), succeeded ? 1800 : 4000);
   };
 
   const setPrivacyMode = async (enabled: boolean) => {
@@ -2521,6 +2530,7 @@ function PopupPage() {
   }, []);
 
   const activePublicKey = state?.activeAccount?.publicKey;
+  const copiedAddress = Boolean(copyReceipt && copyReceipt.address === activePublicKey);
   const privacyModeEnabled = state?.wallet.privacyMode ?? false;
   const hideLowValueTokensEnabled = state?.wallet.hideLowValueTokens ?? false;
   const visibleHomeTokens = useMemo(
@@ -2535,18 +2545,21 @@ function PopupPage() {
 
   useEffect(() => {
     if (!activePublicKey) {
-      setReceiveQr('');
+      setReceiveQr(null);
       return;
     }
 
+    let cancelled = false;
     void QRCode.toDataURL(activePublicKey, {
-      margin: 1,
-      width: 220,
-      color: {
-        dark: '#f5f1ea',
-        light: '#10101a'
-      }
-    }).then(setReceiveQr);
+      margin: 4,
+      width: 440,
+      color: { dark: '#11131a', light: '#ffffff' }
+    }).then((url) => {
+      if (!cancelled) setReceiveQr({ address: activePublicKey, url });
+    }).catch(() => {
+      if (!cancelled) setReceiveQr({ address: activePublicKey, url: '' });
+    });
+    return () => { cancelled = true; };
   }, [activePublicKey]);
 
   useEffect(() => {
@@ -3642,9 +3655,12 @@ function PopupPage() {
     if (!activePublicKey) {
       return;
     }
-    await navigator.clipboard.writeText(activePublicKey);
-    setCopiedAddress(true);
-    window.setTimeout(() => setCopiedAddress(false), 1200);
+    try {
+      await navigator.clipboard.writeText(activePublicKey);
+      setCopyReceipt({ address: activePublicKey });
+    } catch {
+      setSurfaceError('Unable to copy the wallet address.');
+    }
   }
 
   async function handleCopyWalletAddress(walletId: string, address: string | undefined) {
@@ -4723,7 +4739,7 @@ function PopupPage() {
     });
 
     setUnlockError(null);
-    setReceiveQr('');
+    setReceiveQr(null);
     setAssetDetails(null);
     setSelectedCollectible(null);
     setAssetJsonMetadata(null);
@@ -5392,7 +5408,7 @@ function PopupPage() {
     });
     setUnlockPassword('');
     setShowUnlockPassword(false);
-    setReceiveQr('');
+    setReceiveQr(null);
     setAssetDetails(null);
     setSelectedCollectible(null);
     setAssetJsonMetadata(null);
@@ -7212,14 +7228,15 @@ function PopupPage() {
       <>
         <Card className="receive-panel">
           <div className="receive-card">
-            {receiveQr ? (
+            <strong>{CHAIN_OPTIONS.find((chain) => chain.id === selectedChain)?.label ?? selectedChain} · {selectedNetworkLabel}</strong>
+            {receiveQr && receiveQr.address === activePublicKey && (receiveQr.url ? (
               <div className="receive-qr-shell">
-                <img className="receive-qr" src={receiveQr} alt="Wallet address QR code" />
+                <img className="receive-qr" src={receiveQr.url} alt="Wallet address QR code" />
               </div>
-            ) : null}
+            ) : <span role="status">QR unavailable. Copy the address below.</span>)}
             <div className="receive-address">
               <div className="mono receive-address-value">{activePublicKey}</div>
-              <Button tone="secondary" className="button-block" onClick={handleCopyAddress}>&nbsp;
+              <Button tone="secondary" className="button-block" onClick={handleCopyAddress} disabled={!activePublicKey}>
                 {copiedAddress ? 'Copied address' : 'Copy address'}
               </Button>
             </div>

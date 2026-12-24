@@ -18,7 +18,7 @@ describe('native Fox NFT controls', () => {
     try {
       await act(async () => root.render(createElement(FoxNftActions, props)));
       expect(element.textContent).toContain('FOXY staking'); expect(element.textContent).toContain('Weekly missions');
-      const button = (text: string) => [...element.querySelectorAll('button')].find(item => item.textContent?.includes(text))!;
+      const button = (text: string) => Array.from(element.querySelectorAll('button')).find(item => item.textContent?.includes(text))!;
       await act(() => button('Review Fox staking').click()); expect(onReview).toHaveBeenLastCalledWith({ mint: 'fox', action: 'stake', powerupMint: undefined });
       await act(() => button('Fishing Rod').click());
       await act(() => button('Review mission deployment').click()); expect(onReview).toHaveBeenLastCalledWith({ mint: 'fox', action: 'start-mission', powerupMint: 'rod' });
@@ -31,7 +31,7 @@ describe('native Fox NFT controls', () => {
     const element = document.createElement('div'), root = createRoot(element);
     try {
       await act(async () => root.render(createElement(FoxNftActions, { owner: 'owner', mint: 'fox', rpcUrl: 'https://rpc.example', palette: {} as any, signing: true, busy: false, onReview: vi.fn() })));
-      expect([...element.querySelectorAll('button')].filter(item => item.textContent?.startsWith('Review')).every(item => item.disabled)).toBe(true);
+      expect(Array.from(element.querySelectorAll('button')).filter(item => item.textContent?.startsWith('Review')).every(item => item.disabled)).toBe(true);
     } finally { await act(() => root.unmount()); }
   });
 });
