@@ -1,3 +1,4 @@
+import { usePageScroll } from '../usePageScroll';
 import { currentStakeApr, StakeComparison } from './StakeComparison';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownToLine, ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Copy, ExternalLink, Info, MoreHorizontal, Plus, RefreshCcw, Search, Sprout, X } from 'lucide-react';
@@ -23,6 +24,7 @@ const validatorName = (validator: StakeValidatorRow | undefined, vote: string | 
 
 export function StakingWorkspace(props: Props) {
   const [screen, setScreen] = useState<Screen>('overview');
+  usePageScroll(screen);
   const [accountAddress, setAccountAddress] = useState('');
   const [amount, setAmount] = useState('');
   const [vote, setVote] = useState('');

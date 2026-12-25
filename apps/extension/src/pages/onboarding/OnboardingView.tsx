@@ -1,3 +1,4 @@
+import { usePageScroll } from '../usePageScroll';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PublicKey } from '@solana/web3.js';
 import { parseDeviceLinkPayloadText } from '@grape/core';
@@ -200,6 +201,7 @@ export function OnboardingView(props: OnboardingViewProps) {
   const [easySetupMethod, setEasySetupMethod] = useState<EasySetupMethod>('import');
   const [mode, setMode] = useState<SetupMode>('import');
   const [step, setStep] = useState<SetupStep>(1);
+  usePageScroll(step);
   const [mnemonicLength, setMnemonicLength] = useState<WalletMnemonicLength>(12);
   const [generatedMnemonic, setGeneratedMnemonic] = useState('');
   const [importMnemonic, setImportMnemonic] = useState('');

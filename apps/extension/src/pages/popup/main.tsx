@@ -1,3 +1,4 @@
+import { scrollPageToTop, usePageScroll } from '../usePageScroll';
 import { validateBridgeQuoteSelection, BRIDGE_USDC_ADDRESS, defaultBridgeDestination, type BridgeAsset } from '../../shared/lifi';
 import { FoxMissionBadge } from './FoxMissionBadge';
 import { FOX_COLLECTIONS } from '../../shared/fox-missions';
@@ -1599,11 +1600,11 @@ function PopupPage() {
   const [receiveQr, setReceiveQr] = useState<{ address: string; url: string } | null>(null);
   const [assetId, setAssetId] = useState(() => parseInitialAssetId());
   const [inlineSwap, setInlineSwap] = useState(false);
-  const [wideSettings, setWideSettings] = useState(() => document.body.dataset.page === 'wallet' && window.matchMedia('(min-width: 760px)').matches);
+  const [wideWallet, setWideWallet] = useState(() => document.body.dataset.page === 'wallet' && window.matchMedia('(min-width: 760px)').matches);
   const [activeSettingsCategory, setActiveSettingsCategory] = useState<SettingsCategory>('wallet');
   useEffect(() => {
     const query = window.matchMedia('(min-width: 760px)');
-    const update = () => setWideSettings(document.body.dataset.page === 'wallet' && query.matches);
+    const update = () => setWideWallet(document.body.dataset.page === 'wallet' && query.matches);
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
@@ -1782,7 +1783,7 @@ function PopupPage() {
   const [expandedSettingsSections, setExpandedSettingsSections] = useState<Set<SettingsCategory>>(
     new Set(['wallet'])
   );
-  const [pendingHomeScrollTarget, setPendingHomeScrollTarget] = useState<'community' | 'verification' | 'governance' | null>(null);
+  const [pendingVerificationScroll, setPendingVerificationScroll] = useState(false);
   const [activity, setActivity] = useState<WalletActivityItem[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
@@ -1868,9 +1869,7 @@ function PopupPage() {
   });
   const [activeApproval, setActiveApproval] = useState<ApprovalRecord | null>(null);
   const assetActionCardRef = useRef<HTMLDivElement | null>(null);
-  const communitySectionRef = useRef<HTMLDivElement | null>(null);
   const verificationSectionRef = useRef<HTMLDivElement | null>(null);
-  const governanceSectionRef = useRef<HTMLDivElement | null>(null);
   const assetRevalidateTimerRef = useRef<number | null>(null);
   const assetRevalidateAttemptsRef = useRef(0);
 
@@ -2209,7 +2208,7 @@ function PopupPage() {
   }, [state?.wallet.chainState.ethereum.customRpcUrl, state?.wallet.chainState.monad.customRpcUrl, state?.wallet.chainState.sui.customRpcUrl, state?.wallet.chainState.zcash.customRpcUrl, state?.wallet.customRpcUrls, state?.wallet.selectedChain, state?.wallet.selectedNetwork]);
 
   useEffect(() => {
-    if ((selectedChainValue === 'sui' || selectedChainValue === 'monad' || selectedChainValue === 'ethereum' || selectedChainValue === 'zcash') && homeTab === 'staking') {
+    if (selectedChainValue !== 'solana' && homeTab !== 'activity' && homeTab !== 'tokens') {
       setHomeTab('tokens');
     }
   }, [homeTab, selectedChainValue]);
@@ -2259,12 +2258,6 @@ function PopupPage() {
     });
     return () => { cancelled = true; controller.abort(); window.clearTimeout(timeout); };
   }, [selectedChainValue, view]);
-
-  useEffect(() => {
-    if ((selectedChainValue === 'sui' || selectedChainValue === 'monad' || selectedChainValue === 'ethereum' || selectedChainValue === 'zcash') && (homeTab === 'community' || homeTab === 'governance')) {
-      setHomeTab('tokens');
-    }
-  }, [homeTab, selectedChainValue]);
 
   useEffect(() => {
     if ((selectedChainValue === 'sui' || selectedChainValue === 'monad' || selectedChainValue === 'ethereum' || selectedChainValue === 'zcash') && (view === 'security' || view === 'asset' || view === 'reclaim-rent')) {
@@ -2411,33 +2404,27 @@ function PopupPage() {
     void sendRuntimeMessage({ type: 'wallet_refresh_asset_values' }).catch(() => undefined);
   }, [walletSwitcherOpen]);
 
-  useEffect(() => {
-    if (view === 'asset') {
-      window.scrollTo(0, 0);
-    }
-  }, [view, assetId]);
+  const homeDestination = homeTab === 'governance'
+    ? `governance/${selectedCommunityId || selectedGovernanceDao || ''}/${governanceWorkspaceView.view}`
+    : homeTab;
+  const destinations: Partial<Record<PopupView, string>> = {
+    home: homeDestination,
+    asset: selectedCollectible?.mint ?? assetId,
+    settings: wideWallet ? activeSettingsCategory : '',
+    approval: activeApproval?.id,
+    swap: swapResult ? 'receipt' : 'form',
+    bridge: bridgeResult ? 'receipt' : bridgeZcashReview ? 'review' : 'form',
+    send: privateSendReview ? 'private-review' : sendResult ? 'receipt' : 'form'
+  };
+  usePageScroll(`${state?.session.locked ? 'locked' : 'open'}/${view}/${destinations[view] ?? ''}`);
 
   useEffect(() => {
-    if (view !== 'home' || !pendingHomeScrollTarget) {
-      return;
+    if (!pendingVerificationScroll) return;
+    if (view === 'home' && homeTab === 'community') {
+      verificationSectionRef.current?.scrollIntoView({ block: 'start' });
     }
-
-    const targetRef =
-      pendingHomeScrollTarget === 'community'
-        ? communitySectionRef
-        : pendingHomeScrollTarget === 'verification'
-          ? verificationSectionRef
-          : governanceSectionRef;
-    const frameId = window.requestAnimationFrame(() => {
-      targetRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start'
-      });
-      setPendingHomeScrollTarget(null);
-    });
-
-    return () => window.cancelAnimationFrame(frameId);
-  }, [homeTab, pendingHomeScrollTarget, view]);
+    setPendingVerificationScroll(false);
+  }, [homeTab, pendingVerificationScroll, view]);
 
   useEffect(() => {
     if (view !== 'asset' || !assetActionMode) {
@@ -4969,11 +4956,6 @@ function PopupPage() {
     }
   }
 
-  function openHomeTabAndScroll(target: 'community' | 'verification' | 'governance') {
-    setHomeTab(target === 'governance' ? 'governance' : 'community');
-    setPendingHomeScrollTarget(target);
-  }
-
   async function handleGovernanceVote(input: {
     daoId: string;
     governanceProgramId: string;
@@ -5939,7 +5921,7 @@ function PopupPage() {
                 <button
                   type="button"
                   className="wallet-shortcut-card"
-                  onClick={() => openHomeTabAndScroll('community')}
+                  onClick={() => setHomeTab('community')}
                   aria-label="Open community reputation"
                 >
                   <span className="wallet-shortcut-label">OG Reputation</span>
@@ -5961,7 +5943,7 @@ function PopupPage() {
                 <button
                   type="button"
                   className="wallet-shortcut-card"
-                  onClick={() => openHomeTabAndScroll('governance')}
+                  onClick={() => setHomeTab('governance')}
                   aria-label="Open governance proposals"
                 >
                   <span className="wallet-shortcut-label">Governance</span>
@@ -5982,7 +5964,7 @@ function PopupPage() {
               <button
                 type="button"
                 className="wallet-inline-shortcut"
-                onClick={() => openHomeTabAndScroll('verification')}
+                onClick={() => { setHomeTab('community'); setPendingVerificationScroll(true); }}
                 aria-label="Open verification"
               >
                 <span className="wallet-inline-shortcut-label">Verification</span>
@@ -6033,11 +6015,11 @@ function PopupPage() {
             <Tabs.Trigger className="content-tab content-tab-primary" value="activity">
               <span className="content-tab-copy">Activity</span>
             </Tabs.Trigger>
-            <Tabs.Trigger className="content-tab content-tab-secondary" value="collectibles">
-              <span className="content-tab-copy">NFTs</span>
-            </Tabs.Trigger>
             {isSolanaChain ? (
               <>
+                <Tabs.Trigger className="content-tab content-tab-secondary" value="collectibles">
+                  <span className="content-tab-copy">NFTs</span>
+                </Tabs.Trigger>
                 <Tabs.Trigger className="content-tab content-tab-secondary" value="staking">
                   <span className="content-tab-copy">Staking</span>
                 </Tabs.Trigger>
@@ -6430,7 +6412,7 @@ function PopupPage() {
 
           {isSolanaChain ? (
             <Tabs.Content value="community">
-              <div ref={communitySectionRef}>
+              <div>
               <CommunityPanel
                 reputation={reputation} verification={verification}
                 reputationLoading={reputationLoading} verificationLoading={verificationLoading}
@@ -6450,7 +6432,7 @@ function PopupPage() {
 
           {isSolanaChain ? (
             <Tabs.Content value="governance">
-              <div ref={governanceSectionRef}>
+              <div>
               <Card className="asset-panel-card community-panel-card community-hub governance-hub">
                 <header className="community-hub-heading governance-hub-heading">
                   <div>
@@ -7196,7 +7178,7 @@ function PopupPage() {
                 </div>
               </div>
             ) : (
-              <p className="muted send-flow-helper">Wallet is already unlocked. You can send without re-entering your password.</p>
+              <p className="muted send-flow-helper">Wallet unlocked. No password needed to send.</p>
             )}
           </div>
         </Card>
@@ -8592,7 +8574,7 @@ function PopupPage() {
                 </Button>
               ) : null}
               <Button tone="secondary" onClick={() => openExtensionPage('options.html')}>
-                {wideSettings ? 'Advanced settings' : 'Full settings'}
+                {wideWallet ? 'Advanced settings' : 'Full settings'}
               </Button>
             </div>
     </SettingsPanel>;
@@ -8604,14 +8586,17 @@ function PopupPage() {
       error?: string | null;
       children: ReactNode;
     }) => {
-      if (wideSettings && activeSettingsCategory !== props.section) return null;
-      const isExpanded = wideSettings || expandedSettingsSections.has(props.section);
+      if (wideWallet && activeSettingsCategory !== props.section) return null;
+      const isExpanded = wideWallet || expandedSettingsSections.has(props.section);
       const category = SETTINGS_CATEGORIES.find(item => item.id === props.section)!;
 
       return (
         <Card className={`settings-section-card${isExpanded ? ' is-expanded' : ''}`}>
-          {wideSettings ? <header className="settings-category-heading" tabIndex={-1} ref={node => {
-            if (node && pendingManageSection.current === props.section) { pendingManageSection.current = null; requestAnimationFrame(() => { node.scrollIntoView({ block: 'start' }); node.focus({ preventScroll: true }); }); }
+          {wideWallet ? <header className="settings-category-heading" tabIndex={-1} ref={node => {
+            if (node && pendingManageSection.current === props.section) {
+              pendingManageSection.current = null;
+              node.focus({ preventScroll: true });
+            }
           }}><span className="settings-section-icon"><category.icon size={22} /></span><div><h2>{category.label}</h2><p className="muted">{category.description}</p></div></header> : <button type="button" className="settings-section-toggle" aria-expanded={isExpanded} aria-controls={`settings-content-${props.section}`}
             ref={(node) => {
               if (node && pendingManageSection.current === props.section) {
@@ -8637,8 +8622,8 @@ function PopupPage() {
     };
 
     return (
-      <div className={`settings-workspace${wideSettings ? ' settings-workspace-wide' : ''}`}>
-      {wideSettings ? <SettingsNavigation active={activeSettingsCategory} onSelect={category => { setActiveSettingsCategory(category); setExpandedSettingsSections(new Set([['appearance', 'addons', 'connections', 'wallet-security'].includes(category) ? 'wallet' : category])); window.scrollTo({ top: 0, behavior: 'auto' }); }} version={APP_VERSION} /> : null}
+      <div className={`settings-workspace${wideWallet ? ' settings-workspace-wide' : ''}`}>
+      {wideWallet ? <SettingsNavigation active={activeSettingsCategory} onSelect={category => { setActiveSettingsCategory(category); setExpandedSettingsSections(new Set([['appearance', 'addons', 'connections', 'wallet-security'].includes(category) ? 'wallet' : category])); if (category === activeSettingsCategory) scrollPageToTop(); }} version={APP_VERSION} /> : null}
       <div className="settings-sections">
         {renderSettingsSection({
           section: 'wallet',
@@ -8649,11 +8634,11 @@ function PopupPage() {
             {renderSuiNotice()}
             {networkSettings}
             {displaySettings}
-            {!wideSettings ? <>{addonSettings}{connectionSettings}{appearanceSettings}{securitySettings}</> : null}
+            {!wideWallet ? <>{addonSettings}{connectionSettings}{appearanceSettings}{securitySettings}</> : null}
           </div>
           )
         })}
-        {wideSettings ? <>
+        {wideWallet ? <>
           {renderSettingsSection({ section: 'appearance', title: 'Appearance', summary: 'Themes and motion', children: appearanceSettings })}
           {renderSettingsSection({ section: 'addons', title: 'Add-ons', summary: 'Optional wallet tools', children: addonSettings })}
           {renderSettingsSection({ section: 'connections', title: 'Connections', summary: 'App approvals', children: <div className="stack settings-panel-grid">{connectionSettings}<SettingsPanel title="Connected sites" description="Review the apps this wallet has approved."><div className="settings-stat"><strong>{permissions.length}</strong><span className="muted">approved sites</span></div><Button tone="secondary" onClick={() => openExtensionPage('options.html')}>Manage connected sites</Button></SettingsPanel></div> })}
@@ -10429,7 +10414,7 @@ function PopupPage() {
         view === 'home'
           ? undefined
           : view === 'discover'
-            ? 'Explore apps and revisit connected sites.'
+            ? undefined
           : view === 'send'
             ? undefined
             : view === 'receive'
@@ -10464,18 +10449,19 @@ function PopupPage() {
       {view === 'settings' ? renderSettings() : null}
       {surfaceError && view !== 'send' ? <p className="danger-box">{redactRpcDetails(surfaceError)}</p> : null}
 
-      <nav className="bottom-nav" aria-label="Wallet navigation">
+      <nav className="bottom-nav" aria-label="Wallet navigation" onClick={scrollPageToTop}>
         <div className="desktop-nav-brand" aria-hidden="true"><img src="/icons/grape_logo_white.svg" alt="" /><span>Grape</span></div>
         <button
           type="button"
-          className={`bottom-nav-item ${view === 'home' ? 'active' : ''} ${view === 'home' && homeTab !== 'tokens' ? 'desktop-overview-inactive' : ''}`.trim()}
+          className={`bottom-nav-item ${view === 'home' ? 'active' : ''} ${view === 'home' && homeTab !== 'tokens' && homeTab !== 'rebalance' ? 'desktop-overview-inactive' : ''}`.trim()}
           onClick={() => { setHomeTab('tokens'); setView('home'); }}
+          aria-current={view === 'home' && (!wideWallet || homeTab === 'tokens' || homeTab === 'rebalance') ? 'page' : undefined}
           aria-label="Home"
           title="Home"
         >
           <Home size={20} /><span className="desktop-nav-label">Overview</span>
         </button>
-        {isSolanaChain ? <button type="button" className={`bottom-nav-item desktop-tools-nav ${view === 'security' || view === 'reclaim-rent' ? 'active' : ''}`} onClick={() => setView('security')} aria-label="Tools" title="Tools"><ShieldAlert size={20} /><span className="desktop-nav-label">Tools</span></button> : null}
+        {isSolanaChain ? <button type="button" className={`bottom-nav-item desktop-tools-nav ${view === 'security' || view === 'reclaim-rent' ? 'active' : ''}`} onClick={() => setView('security')} aria-current={view === 'security' || view === 'reclaim-rent' ? 'page' : undefined} aria-label="Tools" title="Tools"><ShieldAlert size={20} /><span className="desktop-nav-label">Tools</span></button> : null}
         <div className="desktop-dashboard-navigation">
           <span className="dashboard-eyebrow">Your wallet</span>
           {([
@@ -10487,7 +10473,7 @@ function PopupPage() {
               { tab: 'collectibles', label: 'NFTs', icon: <QrCode size={20} /> }
             ] : [])
           ] as { tab: HomeTab; label: string; icon: ReactNode }[]).map((entry) => (
-            <button type="button" key={entry.tab} className={`bottom-nav-item ${view === 'home' && homeTab === entry.tab ? 'active' : ''}`} aria-current={view === 'home' && homeTab === entry.tab ? 'page' : undefined} title={entry.label} onClick={() => { setHomeTab(entry.tab); setView('home'); }}>{entry.icon}<span className="desktop-nav-label">{entry.label}</span></button>
+            <button type="button" key={entry.tab} aria-label={entry.label} className={`bottom-nav-item ${view === 'home' && homeTab === entry.tab ? 'active' : ''}`} aria-current={wideWallet && view === 'home' && homeTab === entry.tab ? 'page' : undefined} title={entry.label} onClick={() => { setHomeTab(entry.tab); setView('home'); }}>{entry.icon}<span className="desktop-nav-label">{entry.label}</span></button>
           ))}
           <span className="dashboard-eyebrow">Explore</span>
         </div>
@@ -10495,6 +10481,7 @@ function PopupPage() {
           type="button"
           className={`bottom-nav-item ${view === 'discover' ? 'active' : ''}`.trim()}
           onClick={() => setView('discover')}
+          aria-current={view === 'discover' ? 'page' : undefined}
           aria-label="Discover dApps"
           title="Discover dApps"
         >
@@ -10504,6 +10491,7 @@ function PopupPage() {
           type="button"
           className={`bottom-nav-item ${view === 'settings' ? 'active' : ''}`.trim()}
           onClick={() => setView('settings')}
+          aria-current={view === 'settings' ? 'page' : undefined}
           aria-label="Settings"
           title="Settings"
         >

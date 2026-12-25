@@ -73,3 +73,20 @@
   body[data-page='wallet'] .settings-nav-item { background: transparent; white-space: normal; padding: 11px 12px; }
   body[data-page='wallet'] .settings-nav-footer { display: grid; gap: 6px; margin: 24px 16px 0; padding-top: 18px; border-top: 1px solid var(--theme-divider); color: var(--theme-subtle); font-size: 11px; }
 }
+
+/* Keep every category visible between the compact and sidebar layouts. */
+@media (min-width: 760px) and (max-width: 1279px) {
+  body[data-page='wallet'] .settings-navigation nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    overflow: visible;
+  }
+  body[data-page='wallet'] .settings-nav-group { display: contents; }
+  body[data-page='wallet'] .settings-nav-item {
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

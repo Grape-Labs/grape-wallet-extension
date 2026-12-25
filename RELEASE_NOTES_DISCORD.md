@@ -1,3 +1,44 @@
+# Grape Wallet 0.5.332 — Christmas update 🎄
+
+## Highlights
+
+- Sign supported **Solana transactions with Ledger** directly in the extension’s approval window.
+- See the **network, address and QR code** together on Receive. Switching wallets clears the previous QR code.
+- **Burn eligible Solana collectibles and reclaim rent** from the NFT detail screen. Review the collectible carefully before typing **BURN**. This action is permanent.
+- Choose **Move from another device** during setup to transfer a wallet using a Grape QR code and pairing code.
+
+**SUI support is ending in the extension.** If your SUI wallets are hidden, show them again in wallet settings. Keep your original device until you’ve moved your assets to a supported SUI wallet.
+
+Merry Christmas from Grape! 🍇
+
+---
+
+### Android APK
+
+## Version 0.5.332
+
+The Christmas update brings the extension’s latest wallet setup and Receive improvements to **Android**. You can also pull down to refresh your portfolio or activity.
+
+See **Grape Wallet Extension Beta** for the full release notes.
+
+https://expo.dev/accounts/collabxdao/projects/grape-wallet-mobile/builds/d14e6e59-0b7e-4fc4-aa14-3335bad35727
+
+---
+
+### iOS IPA
+
+## Version 0.5.332
+
+The Christmas update brings the extension’s latest wallet setup and Receive improvements to **iOS**. You can also pull down to refresh your portfolio or activity.
+
+See **Grape Wallet Extension Beta** for the full release notes.
+
+This preview is for registered iOS devices.
+
+https://expo.dev/accounts/collabxdao/projects/grape-wallet-mobile/builds/3fc107b9-aee4-4305-88cb-d22fa3f45c9f
+
+---
+
 **🍇 Grape Wallet v0.5.322 — development update**
 
 **USDC bridging**

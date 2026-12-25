@@ -1,3 +1,34 @@
+# Grape Wallet 0.5.332 — Christmas update 🎄
+
+**December 24, 2026** · Changes since 0.5.322. The attached ZIP contains the browser extension. Expo preview builds are available for [Android APK](https://expo.dev/accounts/collabxdao/projects/grape-wallet-mobile/builds/d14e6e59-0b7e-4fc4-aa14-3335bad35727) and [iOS IPA](https://expo.dev/accounts/collabxdao/projects/grape-wallet-mobile/builds/3fc107b9-aee4-4305-88cb-d22fa3f45c9f). The iOS preview requires a registered device.
+
+## Highlights
+
+- Sign supported Solana transactions with Ledger in the approval window.
+- Check the network and wallet address alongside the QR code on Receive.
+- Review eligible Solana collectibles before permanently burning them and reclaiming rent.
+- Start a device transfer directly from the setup screen on mobile.
+
+## SUI support is ending in the extension
+
+Existing SUI wallet profiles are retained. If your wallets are hidden, show them again in wallet settings. Check your balances and keep the original device until you’ve moved your assets to a wallet that supports SUI.
+
+## Extension
+
+- **Approvals.** Reject remains available while the preview loads. Approval waits for the preview. Supported Ledger transactions are signed in the approval window before the result returns to the requesting app.
+- **Receive.** The QR code now uses dark pixels on a white background with a wider border. Switching addresses hides the old code immediately. If generation fails, the address remains available to copy.
+- **Collectibles.** Open a supported NFT and choose **Burn collectible & reclaim rent**. Review the item and type **BURN** to enable confirmation. Burning permanently destroys the collectible. Eligible accounts return rent, less the network fee. Printed editions, compressed NFTs and Core NFTs are excluded.
+- **Setup.** The initial import choice is now visibly selected and announced to assistive technology. Removed the placeholder for unavailable wallet approval setup.
+
+## Android and iOS
+
+- Choose **Move from another device** to open QR transfer and pairing directly. On Android, Back returns to the setup choices.
+- Pull down on Home to refresh balances or on Activity to refresh history. If the Activity request fails, previously loaded entries stay visible with a retry option.
+- Receive now adapts the QR size to narrow displays, supports selecting the address and includes the chain name when sharing.
+- Review supported Famous Fox mission consumables before deployment. Pending signed transactions disable additional mission actions.
+
+---
+
 # Grape Wallet 0.5.322 — development update
 
 **Updated December 1, 2026.** This entry covers extension and mobile changes since 0.5.312, including the latest mobile reset flow. Mobile changes require a separate app build; they have not been published as a new native release.
