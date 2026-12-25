@@ -1,3 +1,5 @@
+import './portfolio-themes.css';
+import './wallet-motion.css';
 import { scrollPageToTop, usePageScroll } from '../usePageScroll';
 import { validateBridgeQuoteSelection, BRIDGE_USDC_ADDRESS, defaultBridgeDestination, type BridgeAsset } from '../../shared/lifi';
 import { FoxMissionBadge } from './FoxMissionBadge';
@@ -5792,9 +5794,17 @@ function PopupPage() {
     return (
       <>
         <Card className="wallet-home-card">
-          <div className="wallet-hero-flare" aria-hidden="true">
-            <span className="wallet-hero-flare-source" />
-            <span className="wallet-hero-flare-ghosts" />
+          <div className="portfolio-sky" key={wallet.selectedTheme} aria-hidden="true">
+            {wallet.selectedTheme === 'grape' && <>
+              <svg viewBox="0 0 400 200" preserveAspectRatio="none" focusable="false">
+                {Array.from({ length: 10 }, (_, i) => (
+                  <path key={i} d={`M-20 ${70 + i * 6} C100 ${185 - i * 4} 260 ${25 + i * 8} 420 ${54 + i * 8}`} />
+                ))}
+              </svg>
+              <span className="portfolio-star" />
+              <span className="portfolio-star" />
+              <span className="portfolio-star" />
+            </>}
           </div>
           <div className="wallet-home-topbar">
             <div className="wallet-home-network stack-tight">
@@ -5865,7 +5875,7 @@ function PopupPage() {
 
           <div className="quick-actions compact home-quick-actions">
             <button type="button" className="quick-action-card" onClick={() => openSend(nativeAssetId)} aria-label="Send" title="Send" disabled={isWatchOnlyWallet}>
-              <span className="quick-action-icon"><SendHorizontal size={18} /></span>
+              <span className="quick-action-icon action-send"><SendHorizontal size={18} /></span>
               <span>Send</span>
             </button>
             <button
@@ -5881,7 +5891,7 @@ function PopupPage() {
               title="Swap"
               disabled={isWatchOnlyWallet}
             >
-              <span className="quick-action-icon"><ArrowLeftRight size={18} /></span>
+              <span className="quick-action-icon action-swap"><ArrowLeftRight size={18} /></span>
               <span>Swap</span>
             </button>
             <button
@@ -5897,11 +5907,11 @@ function PopupPage() {
               title={isSuiChain ? 'Bridge source coming soon on Sui' : 'Bridge'}
               disabled={isWatchOnlyWallet || isSuiChain}
             >
-              <span className="quick-action-icon"><ArrowUpRight size={18} /></span>
+              <span className="quick-action-icon action-bridge"><ArrowUpRight size={18} /></span>
               <span>Bridge</span>
             </button>
             <button type="button" className="quick-action-card" onClick={() => setView('receive')} aria-label="Receive" title="Receive">
-              <span className="quick-action-icon"><QrCode size={18} /></span>
+              <span className="quick-action-icon action-receive"><QrCode size={18} /></span>
               <span>Receive</span>
             </button>
           </div>

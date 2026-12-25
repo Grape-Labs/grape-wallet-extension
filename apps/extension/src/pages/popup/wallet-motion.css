@@ -1,0 +1,126 @@
+/* The artwork sits behind the controls and never participates in layout. */
+.wallet-home-card .card-body > .portfolio-sky {
+  position: absolute;
+  inset: -12px;
+  clip-path: inset(0 round 21px);
+  border-radius: 21px;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+body[data-theme='grape'] .wallet-home-card .card-body > .portfolio-sky {
+  background:
+    radial-gradient(ellipse at 100% 52%, #9a4aff45, transparent 48%),
+    radial-gradient(ellipse at 0% 64%, #28bce32b, transparent 44%);
+}
+
+.portfolio-sky svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #bd91ff;
+  mask-image: linear-gradient(90deg, #0006, transparent 36% 61%, #0009);
+}
+.portfolio-sky path { vector-effect: non-scaling-stroke; stroke-width: 0.8; }
+.portfolio-star {
+  position: absolute;
+  top: 36%;
+  right: 12%;
+  width: 11px;
+  aspect-ratio: 1;
+  background: #e6d6ff;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+.portfolio-star:nth-of-type(2) { top: 31%; right: 9%; width: 5px; }
+.portfolio-star:nth-of-type(3) { top: 45%; right: 88%; width: 7px; background: #99ecff; }
+@media (min-width: 760px) {
+  body[data-page='wallet'] .portfolio-sky { mask-image: linear-gradient(90deg, transparent 25%, black 70%); }
+}
+
+body[data-theme='grape'] .home-quick-actions {
+  .action-send { --action-ink: #83dafa; }
+  .action-swap { --action-ink: #c9a1ff; }
+  .action-bridge { --action-ink: #ffba90; }
+  .action-receive { --action-ink: #7ee8ca; }
+  .quick-action-icon { color: var(--action-ink); }
+  @media (max-width: 759px) {
+    .quick-action-icon { background: color-mix(in srgb, var(--action-ink) 13%, transparent); }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body:is([data-motion-intensity='subtle'], [data-motion-intensity='expressive']) {
+    .home-quick-actions .quick-action-icon {
+      transition: translate 160ms ease-out, scale 130ms ease-out, box-shadow 180ms ease-out;
+    }
+    .home-quick-actions button:enabled:is(:hover, :focus-visible) .quick-action-icon {
+      translate: 0 -2px;
+      box-shadow: 0 4px 16px var(--theme-accent-soft);
+    }
+    .home-quick-actions button:enabled:active .quick-action-icon { scale: .88; translate: 0 0; }
+    .bottom-nav-item[aria-current='page'] > svg,
+    .wallet-refresh-button.success > svg,
+    .wallet-address-inline .copied > svg { animation: grape-pop 300ms ease-out; }
+  }
+
+  body[data-motion-intensity='expressive'] {
+    .portfolio-sky svg { animation: grape-waves 3.8s ease-out; }
+    .portfolio-star { animation: grape-twinkle 1.6s ease-in-out 2; }
+    .portfolio-star:nth-of-type(2) { animation-delay: 180ms; }
+    .portfolio-star:nth-of-type(3) { animation-delay: 440ms; }
+    .home-quick-actions button:enabled:is(:hover, :focus-visible) svg {
+      animation: var(--action-motion, grape-pop) 460ms ease-in-out;
+    }
+    .action-send { --action-motion: grape-send; }
+    .action-swap { --action-motion: grape-swap; }
+    .action-bridge { --action-motion: grape-bridge; }
+    .action-receive { --action-motion: grape-focus; }
+    .wallet-address-inline .copied { position: relative; }
+    .wallet-address-inline .copied::after {
+      content: '';
+      position: absolute;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      pointer-events: none;
+      color: var(--theme-accent);
+      box-shadow: 18px 0, -18px 0, 9px 16px, -9px -16px, 9px -16px, -9px 16px;
+      animation: grape-sparks 540ms ease-out forwards;
+    }
+  }
+}
+
+@keyframes grape-waves {
+  from { transform: translateY(14%) scaleY(.65); opacity: 0; }
+  45% { transform: translateY(-4%) scaleY(1.12); opacity: 1; }
+  to { transform: none; }
+}
+@keyframes grape-twinkle {
+  0%, 100% { transform: scale(1); }
+  40% { transform: scale(.35); opacity: .35; }
+  70% { transform: scale(1.35); }
+}
+@keyframes grape-pop {
+  0% { transform: scale(.78); }
+  60% { transform: scale(1.15); }
+  100% { transform: scale(1); }
+}
+@keyframes grape-send {
+  25% { transform: translateX(-3px); }
+  60% { transform: translateX(4px) rotate(-12deg); }
+}
+@keyframes grape-swap { to { transform: rotate(180deg); } }
+@keyframes grape-bridge {
+  30% { transform: translate(-2px, 2px); }
+  65% { transform: translate(3px, -3px); }
+}
+@keyframes grape-focus {
+  35% { transform: scale(1.23); }
+  70% { transform: scale(.93); }
+}
+@keyframes grape-sparks {
+  from { transform: scale(.45); opacity: 0; }
+  25% { opacity: 1; }
+  to { transform: scale(1.35); opacity: 0; }
+}

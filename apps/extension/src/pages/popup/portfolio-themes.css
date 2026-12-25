@@ -1,0 +1,217 @@
+/* Each illustration has a stationary backdrop and a moving foreground.
+   Keep the center quiet for the balance and the address. */
+body[data-theme]:not([data-theme='grape']) .portfolio-sky {
+  background: var(--sky-backdrop);
+  mask-image: linear-gradient(90deg, black, #0003 35% 65%, black);
+}
+body:where(:not([data-theme='grape'])) .portfolio-sky::before,
+body:where(:not([data-theme='grape'])) .portfolio-sky::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+@media (min-width: 760px) {
+  body[data-theme]:not([data-theme='grape'])[data-page='wallet'] .portfolio-sky {
+    mask-image: linear-gradient(90deg, transparent 12%, black 50%, #0009 90%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body[data-motion-intensity='expressive'] .portfolio-sky::after {
+    animation: var(--sky-motion, none) var(--sky-time, 2.8s) ease-out;
+  }
+}
+
+body[data-theme='comic'] .portfolio-sky {
+  --sky-backdrop: radial-gradient(circle, #72dfff75 1.4px, transparent 1.7px) 0 0 / 8px 8px;
+  --sky-motion: comic-pop;
+  --sky-time: .65s;
+  &::after {
+    background: linear-gradient(130deg, #fff59a, #ffae29);
+    clip-path: polygon(85% 28%, 92% 28%, 88% 38%, 92% 37%, 81% 55%, 85% 42%, 81% 43%);
+    transform-origin: 86% 40%;
+  }
+}
+@keyframes comic-pop {
+  0% { transform: scale(0) rotate(-30deg); }
+  60% { transform: scale(1.2) rotate(6deg); }
+}
+
+body[data-theme='sunset'] .portfolio-sky {
+  --sky-backdrop: linear-gradient(180deg, #6d37974d, #f7627580 51%, #ff914c59 52%, transparent 78%);
+  --sky-motion: sun-rise;
+  &::after {
+    background: radial-gradient(circle at 87% 48%, #fff0a8 1%, #ff9651 28px, transparent 29px);
+    mask-image: linear-gradient(black 49%, transparent 49% 51%, black 51% 53%, transparent 53% 55%, black 55% 56%, transparent 56%);
+  }
+  &::before {
+    background: repeating-linear-gradient(175deg, transparent 0 5px, #ffb38980 6px, transparent 7px);
+    clip-path: polygon(80% 56%, 94% 56%, 99% 73%, 73% 73%);
+  }
+}
+@keyframes sun-rise { from { transform: translateY(14%); opacity: 0; } }
+
+body[data-theme='matrix'] .portfolio-sky {
+  --sky-motion: matrix-scan;
+  --sky-backdrop: repeating-linear-gradient(90deg, #4aff9121 0 1px, transparent 1px 14px);
+  &::after {
+    background: linear-gradient(transparent 30%, #00ff8338 48%, #78ffa59c 49%, transparent 50%);
+    mask-image: repeating-linear-gradient(90deg, black 0 3px, transparent 3px 14px);
+  }
+}
+@keyframes matrix-scan { from { transform: translateY(-55%); } 75% { transform: translateY(18%); } }
+
+body[data-theme='tron'] .portfolio-sky {
+  --sky-motion: ares-trace;
+  --sky-time: 1.4s;
+  &::after {
+    background: linear-gradient(90deg, #ff5226, #ffcc94, #fa401c);
+    clip-path: polygon(0 33%, 12% 33%, 25% 52%, 75% 52%, 88% 33%, 100% 33%, 100% 34%, 88% 34%, 75% 53%, 25% 53%, 12% 34%, 0 34%);
+  }
+  &::before {
+    background: repeating-linear-gradient(90deg, #ff603d60 0 1px, transparent 1px 26px), repeating-linear-gradient(0deg, #ff603d50 0 1px, transparent 1px 19px);
+    transform: perspective(110px) rotateX(53deg);
+    transform-origin: center 70%;
+    mask-image: linear-gradient(transparent 35%, black 73%, transparent);
+  }
+}
+@keyframes ares-trace { from { transform: scaleX(.1); opacity: 0; } }
+
+body[data-theme='apple'] .portfolio-sky {
+  --sky-motion: glass-float;
+  --sky-backdrop: linear-gradient(125deg, #48cbff9c, transparent 50%, #a28aff85);
+  &::after {
+    background: radial-gradient(circle at 88% 39%, #ffffff44, #ffffff08 28px, #fff9 30px, transparent 32px),
+      radial-gradient(circle at 79% 49%, #ffffff38, #ffffff08 9px, #fffb 11px, transparent 12px),
+      radial-gradient(circle at 10% 54%, #fff2 14px, #fff9 16px, transparent 17px);
+  }
+}
+@keyframes glass-float { from { transform: translateY(13%); opacity: 0; } 65% { transform: translateY(-3%); } }
+
+body[data-theme='mist'] .portfolio-sky {
+  --sky-backdrop: linear-gradient(135deg, #a5e5dd88, transparent, #9dded080);
+  --sky-motion: mist-drift;
+  &::before, &::after { background: linear-gradient(160deg, #e1fbff95, #69a6ae66); }
+  &::before { clip-path: polygon(0 54%, 17% 32%, 53% 71%, 87% 26%, 100% 43%, 100% 86%, 0 86%); }
+  &::after { clip-path: polygon(0 34%, 12% 56%, 22% 43%, 53% 68%, 70% 62%, 100% 35%, 100% 87%, 0 87%); }
+}
+@keyframes mist-drift { from { transform: scale(1.25) translateX(-8%); opacity: 0; } }
+
+body[data-theme='midnight-glass'] .portfolio-sky {
+  --sky-backdrop: radial-gradient(circle at 87% 40%, #619aff75, transparent 26%), radial-gradient(#badcff9c 1px, transparent 1.3px) 4px 5px / 39px 33px;
+  --sky-motion: moon-wax;
+  &::after {
+    background: radial-gradient(circle at 87% 40%, #c3deff 19px, transparent 20px);
+    mask-image: radial-gradient(circle at calc(87% + 8px) calc(40% - 6px), transparent 16px, black 17px);
+  }
+}
+@keyframes moon-wax { from { transform: rotate(-15deg); opacity: 0; } }
+
+body[data-theme='plastic'] .portfolio-sky {
+  --sky-motion: toy-bounce;
+  --sky-time: 1.1s;
+  &::before, &::after {
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    box-shadow: inset 3px 4px 6px #fff9, inset -4px -6px 10px #32375233, 2px 6px 9px #35375820;
+  }
+  &::before { top: 38%; left: 6%; background: #ffb7a0; transform: rotate(-24deg); }
+  &::after { top: 31%; left: 82%; background: #9dcaff; transform: rotate(25deg); }
+}
+@keyframes toy-bounce { from { transform: translateY(-80px) rotate(-60deg); } 54% { transform: translateY(12px) rotate(32deg); } 78% { transform: translateY(-4px) rotate(20deg); } }
+
+body[data-theme='aurora'] .portfolio-sky {
+  --sky-backdrop: linear-gradient(140deg, #4831b67d, transparent 60%, #00797294);
+  --sky-motion: northern-lights;
+  --sky-time: 4s;
+  &::after {
+    background: linear-gradient(105deg, #45dcff90, #5fffc479 12%, transparent 30% 65%, #ca7dff99 79%, #54ffe6a1 90%, transparent);
+    mask-image: radial-gradient(ellipse 75% 38% at 50% 25%, transparent 12%, black 90%, transparent);
+  }
+}
+@keyframes northern-lights { from { transform: translateY(-14%) skew(-16deg); opacity: 0; } 55% { transform: skew(13deg); } }
+
+body[data-theme='champagne'] .portfolio-sky {
+  --sky-backdrop: radial-gradient(ellipse at 92% 60%, #ffc25d55, transparent 46%);
+  --sky-motion: champagne-rise;
+  &::after {
+    background: radial-gradient(circle, transparent 2px, #ffdb8999 3px, transparent 4px) 0 0 / 43px 57px,
+      radial-gradient(circle, #ffd371bd 1px, transparent 2px) 10px 0 / 31px 37px;
+    mask-image: linear-gradient(transparent 18%, black 43%, transparent 82%);
+  }
+}
+@keyframes champagne-rise { from { transform: translateY(33%); opacity: 0; } }
+
+body[data-theme='liquid-chrome'] .portfolio-sky {
+  --sky-motion: metal-glide;
+  &::after { background: linear-gradient(115deg, transparent 58%, #b4eaff33 70%, #fff9 72%, #ffbfff48 74%, transparent 80%); }
+}
+@keyframes metal-glide { from { transform: translateX(-95%); } }
+
+body[data-theme='obsidian'] .portfolio-sky {
+  --sky-motion: facet-fold;
+  &::before { background: #909cb22b; clip-path: polygon(0 4%, 27% 68%, 0 56%, 98% 73%, 70% 45%, 100% 0, 100% 90%, 0 90%); }
+  &::after { background: linear-gradient(135deg, #ffffff40, transparent 39%, #bcc5d440); clip-path: polygon(0 30%, 18% 52%, 0 78%, 100% 26%, 82% 55%, 100% 67%); }
+}
+@keyframes facet-fold { from { transform: scaleY(0); } }
+
+body[data-theme='custom'] .portfolio-sky {
+  --sky-motion: custom-orbit;
+  --sky-backdrop: linear-gradient(125deg, var(--theme-accent), transparent 50%, var(--theme-accent-2));
+  opacity: .46;
+  &::after {
+    background: repeating-radial-gradient(ellipse at 85% 47%, transparent 0 14px, var(--theme-accent) 15px, transparent 16px);
+    mask-image: linear-gradient(transparent 16%, black 48%, transparent 81%);
+  }
+}
+@keyframes custom-orbit { from { transform: scale(1.5); opacity: 0; } }
+
+/* The popup uses a dark surface even for several light desktop themes. */
+body[data-surface='popup'][data-theme='apple'] .wallet-home-card {
+  background: linear-gradient(120deg, #123f67d9, #202f5fbf), url('/icons/bg_glass.png') center / cover;
+}
+body[data-surface='popup'][data-theme='mist'] .wallet-home-card {
+  background: linear-gradient(150deg, #164654, #214344 65%, #315c66);
+}
+body[data-surface='popup'][data-theme='liquid-chrome'] .wallet-home-card {
+  background-image: linear-gradient(#101221ba, #121223cc), url('/icons/bg_chrome.png');
+}
+body[data-surface='popup'][data-theme]:not([data-theme='plastic'], [data-theme='grape']) .wallet-home-card {
+  .wallet-home-controls :is(.mini-icon-button, .menu-button):not(.success, .error),
+  .account-primary, .balance-hover-icon { color: #e5e9f4; }
+  .wallet-home-network .status-pill.success { background: #101623b3; color: #d3ece6; }
+  .wallet-address-inline .mini-icon-button { color: #e5e9f4; background: #121725b3; }
+}
+body[data-surface='popup']:is([data-theme='apple'], [data-theme='mist']) .wallet-home-card {
+  .hero-balance, .chain-selector-trigger, .chain-switcher-label { color: #fff; }
+  .quick-action-icon { color: #bbecff; }
+}
+body[data-surface='popup'][data-theme='plastic'] .wallet-home-card {
+  .wallet-home-controls :is(.mini-icon-button, .menu-button):not(.success, .error),
+  .account-primary, .balance-hover-icon, .wallet-home-network .status-pill.success { color: #36445c; }
+  .chain-selector-trigger, .quick-action-card { background: #ecf1f8; color: #233554; box-shadow: inset 1px 2px 3px white, 2px 3px 6px #3245762b; }
+  .quick-action-icon { background: #dbe5f6; color: #344966; }
+}
+body[data-theme='comic'] .home-quick-actions .quick-action-card {
+  border-radius: 8px;
+  box-shadow: 2px 3px #080918;
+  font-weight: 800;
+}
+body:is([data-theme='tron'], [data-theme='matrix']) .home-quick-actions .quick-action-card {
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-accent) 36%, transparent);
+}
+body[data-theme='champagne'] .home-quick-actions .quick-action-card { box-shadow: inset 0 0 0 1px #e6bf7052; }
+body[data-theme='obsidian'] .home-quick-actions .quick-action-card { border-radius: 8px; }
+@media (min-width: 760px) {
+  body[data-page='wallet'] .wallet-home-card .portfolio-sky { inset: -24px; }
+}
+
+body[data-theme='mist']:not([data-surface='popup']) .wallet-home-card .quick-action-icon { color: #295469; }
+body[data-theme='champagne']:not([data-surface='popup']) .wallet-home-card .quick-action-icon { color: #81500b; }
+body[data-theme='champagne'][data-surface='popup'] .wallet-home-card .quick-action-icon { color: #ffda92; }
+body[data-theme='liquid-chrome']:not([data-surface='popup']) .wallet-home-card {
+  background: linear-gradient(130deg, #1d2132e6, #333950bf), url('/icons/bg_chrome.png') center / cover;
+}
+body[data-theme='comic'] .portfolio-sky { opacity: .8; }
+body[data-theme='comic'] .wallet-home-card .wallet-home-topbar { text-shadow: 0 1px 3px #000; }
